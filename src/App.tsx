@@ -577,7 +577,12 @@ export default function App() {
 
   // Default cursor placement on the barcode search input when entering workspace, returning to opname tab, or closing modals
   useEffect(() => {
-    if (!hasEnteredWorkspace || isAnyModalActive || activeViewTab !== 'opname') return;
+    if (!hasEnteredWorkspace || isAnyModalActive || activeViewTab !== 'opname') {
+      if (searchInputRef.current && document.activeElement === searchInputRef.current) {
+        searchInputRef.current.blur();
+      }
+      return;
+    }
 
     const focusTimer = window.setTimeout(() => {
       const input = searchInputRef.current;
@@ -617,6 +622,11 @@ export default function App() {
           searchInputRef.current?.focus({ preventScroll: true });
           searchInputRef.current?.select();
         }, 30);
+        return;
+      }
+
+      if (isAnyModalActiveRef.current) {
+        keyBuffer = '';
         return;
       }
 
@@ -815,6 +825,7 @@ export default function App() {
       setActiveCountingItemId(exactMatch.id);
       if (soundEnabled) playScanSuccessSound();
       if (isDesktopViewport) {
+        searchInputRef.current?.blur();
         setCalcTargetItem(exactMatch);
         setIsGlobalCalcOpen(true);
         showToast(`[Kalkulator] ${exactMatch.namaBarang} siap dihitung.`, 'info');
@@ -1708,16 +1719,19 @@ export default function App() {
 
   // Stable row action callbacks for React.memo InventoryRows
   const handleRowOpenCalc = useCallback((item: InventoryItem) => {
+    searchInputRef.current?.blur();
     setCalcTargetItem(item);
     setIsGlobalCalcOpen(true);
   }, []);
 
   const handleRowEdit = useCallback((item: InventoryItem) => {
+    searchInputRef.current?.blur();
     setEditingItem(item);
     setIsItemFormOpen(true);
   }, []);
 
   const handleRowQuickAdjust = useCallback((item: InventoryItem) => {
+    searchInputRef.current?.blur();
     setQuickAdjustItem(item);
   }, []);
 
@@ -1861,13 +1875,18 @@ export default function App() {
             setSortOrder(order);
           }}
           duplicateAnalysis={duplicateAnalysis}
-          onOpenScanner={() => setIsScannerOpen(true)}
+          onOpenScanner={() => {
+            searchInputRef.current?.blur();
+            setIsScannerOpen(true);
+          }}
           onOpenAddItem={() => {
+            searchInputRef.current?.blur();
             setEditingItem(null);
             setPrefilledBarcode('');
             setIsItemFormOpen(true);
           }}
           onOpenCalculator={() => {
+            searchInputRef.current?.blur();
             setCalcTargetItem(null);
             setIsGlobalCalcOpen(true);
           }}
@@ -2211,8 +2230,12 @@ export default function App() {
           <MobileBottomDock
             activeTab={activeViewTab}
             onSelectTab={handleSelectViewTab}
-            onOpenScanner={() => setIsScannerOpen(true)}
+            onOpenScanner={() => {
+              searchInputRef.current?.blur();
+              setIsScannerOpen(true);
+            }}
             onOpenCalculator={() => {
+              searchInputRef.current?.blur();
               setCalcTargetItem(null);
               setIsGlobalCalcOpen(true);
             }}

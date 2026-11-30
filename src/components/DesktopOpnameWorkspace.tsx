@@ -394,7 +394,14 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
         </div>
 
         {/* 3. Touch Calculator: Box Dus & Eceran Rak */}
-        <div className="shrink-0 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-[#c3c6d7]/40 dark:border-slate-800 shadow-xs flex flex-col gap-3">
+        <div
+          onPointerDown={() => {
+            if (searchInputRef.current && document.activeElement === searchInputRef.current) {
+              searchInputRef.current.blur();
+            }
+          }}
+          className="shrink-0 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-[#c3c6d7]/40 dark:border-slate-800 shadow-xs flex flex-col gap-3"
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
               <Calculator className="w-4 h-4 text-[#004ac6] dark:text-blue-400" />

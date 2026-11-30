@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Plus, Minus, Check, Calculator, Package, Cloud } from 'lucide-react';
 import { InventoryItem } from '../types/inventory.ts';
 import { formatRupiah } from '../utils/excelUtils.ts';
@@ -32,6 +32,8 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCalcModalOpen, setIsCalcModalOpen] = useState(false);
 
+  const qtyInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     if (item) {
       setQty(item.quantity);
@@ -40,6 +42,18 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
       setIsiPerPack(item.isiPerPack && item.isiPerPack > 0 ? item.isiPerPack : undefined);
     }
   }, [item, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || isCalcModalOpen) return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const timer = window.setTimeout(() => {
+      qtyInputRef.current?.focus({ preventScroll: true });
+      qtyInputRef.current?.select();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isCalcModalOpen]);
 
   if (!isOpen || !item) return null;
 
@@ -64,7 +78,15 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape' && !isCalcModalOpen) {
+            onClose();
+          }
+        }}
+      >
         <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
@@ -125,6 +147,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 </button>
 
                 <input
+                  ref={qtyInputRef}
                   type="number"
                   min="0"
                   value={qty}

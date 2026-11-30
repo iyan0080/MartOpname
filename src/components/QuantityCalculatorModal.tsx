@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Check,
@@ -55,11 +55,24 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
   const [gridDepth, setGridDepth] = useState<number | ''>(6);
   const [gridExtra, setGridExtra] = useState<number | ''>(0);
 
+  const modalContainerRef = useRef<HTMLDivElement | null>(null);
+
   // Target item selection if launched as standalone
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [itemSearch, setItemSearch] = useState('');
   const [isApplying, setIsApplying] = useState(false);
   const [selectionError, setSelectionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (document.activeElement instanceof HTMLElement && !modalContainerRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    const timer = window.setTimeout(() => {
+      modalContainerRef.current?.focus({ preventScroll: true });
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
 
   useEffect(() => {
     if (targetItem) {
@@ -272,9 +285,56 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     );
   });
 
+  const handleModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+
+    const target = e.target as HTMLElement;
+    const isInputTarget =
+      target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+    if (isInputTarget) return;
+
+    if (calcMode === 'standard') {
+      if (/^[0-9.()]$/.test(e.key)) {
+        e.preventDefault();
+        handleNumClick(e.key);
+      } else if (e.key === '+' || e.key === '-') {
+        e.preventDefault();
+        handleOperatorClick(e.key);
+      } else if (e.key === '*') {
+        e.preventDefault();
+        handleOperatorClick('×');
+      } else if (e.key === '/') {
+        e.preventDefault();
+        handleOperatorClick('÷');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspace();
+      } else if (e.key === 'Delete' || e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleClear();
+      } else if (e.key === 'Enter' && target.tagName !== 'BUTTON') {
+        e.preventDefault();
+        handleApply();
+      }
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <div
+        ref={modalContainerRef}
+        tabIndex={-1}
+        onKeyDown={handleModalKeyDown}
+        className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] outline-none"
+      >
         {selectionError && (
           <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between">
             <span>{selectionError}</span>

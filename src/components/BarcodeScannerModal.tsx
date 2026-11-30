@@ -98,6 +98,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const modalContainerRef = useRef<HTMLDivElement | null>(null);
   const isStartingRef = useRef(false);
   const scanSessionIdRef = useRef(0);
   const isOpenRef = useRef(isOpen);
@@ -841,11 +842,29 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    if (document.activeElement instanceof HTMLElement && !modalContainerRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    const timer = window.setTimeout(() => {
+      modalContainerRef.current?.focus({ preventScroll: true });
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs"
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <div
+        ref={modalContainerRef}
+        tabIndex={-1}
+        className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] outline-none"
+      >
         {/* Hidden File Input for Image/Gallery QR scanning */}
         <input
           ref={fileInputRef}

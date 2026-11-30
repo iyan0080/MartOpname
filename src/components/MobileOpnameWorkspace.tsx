@@ -668,6 +668,11 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
       {/* 3. Active Counting Card: Kalkulator Box & Eceran (Live Hero Card) */}
       <section
         ref={countingCardRef}
+        onPointerDown={() => {
+          if (searchInputRef.current && document.activeElement === searchInputRef.current) {
+            searchInputRef.current.blur();
+          }
+        }}
         className="bg-white dark:bg-slate-900 rounded-xl shadow-sm p-3 space-y-3 border border-[#c3c6d7]/50 dark:border-slate-800"
       >
         <div className="flex items-center justify-between gap-2">
