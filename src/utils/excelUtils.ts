@@ -292,6 +292,56 @@ export function extractSkuNumber(sku: string | undefined): number | null {
   return null;
 }
 
+/**
+ * Menghasilkan nomor SKU baru secara otomatis dan berurutan berdasarkan katalog yang ada.
+ * Mengisi nomor yang terlewat terlebih dahulu (jika ada), atau melanjutkan dari nomor tertinggi,
+ * sambil mempertahankan format padding nol (misal: SKU-001) apabila sudah digunakan.
+ */
+export function generateNextSequentialSku(
+  existingCatalog: InventoryItem[] = [],
+  prefix: string = 'SKU-'
+): string {
+  const usedNumbers = new Set<number>();
+  const usedSkuStrings = new Set<string>();
+  let paddedLength = 0;
+  let hasUnpaddedSku = false;
+
+  if (Array.isArray(existingCatalog)) {
+    existingCatalog.forEach((item) => {
+      const s = (item?.sku || '').trim().toUpperCase();
+      if (!s) return;
+      usedSkuStrings.add(s);
+
+      const num = extractSkuNumber(s);
+      if (num !== null) {
+        usedNumbers.add(num);
+      }
+
+      const skuMatch = s.match(/^SKU[\s\-_]*(\d+)$/i);
+      if (skuMatch && skuMatch[1]) {
+        const digits = skuMatch[1];
+        if (digits.length > 1 && digits.startsWith('0')) {
+          paddedLength = Math.max(paddedLength, digits.length);
+        } else {
+          hasUnpaddedSku = true;
+        }
+      }
+    });
+  }
+
+  const effectivePad = paddedLength > 0 ? paddedLength : hasUnpaddedSku ? 0 : 3;
+
+  let candidate = 1;
+  while (true) {
+    const numStr = effectivePad > 0 ? String(candidate).padStart(effectivePad, '0') : String(candidate);
+    const formatted = `${prefix}${numStr}`.toUpperCase();
+    if (!usedNumbers.has(candidate) && !usedSkuStrings.has(formatted)) {
+      return formatted;
+    }
+    candidate++;
+  }
+}
+
 export interface GeneratedSkuDetail {
   index: number;
   namaBarang: string;

@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { X, Save, AlertCircle, Calculator, Plus, ListFilter, Cloud } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { X, Save, AlertCircle, Calculator, Plus, ListFilter, Cloud, RefreshCw } from 'lucide-react';
 import { InventoryItem } from '../types/inventory.ts';
-import { formatRupiah } from '../utils/excelUtils.ts';
+import { formatRupiah, generateNextSequentialSku } from '../utils/excelUtils.ts';
 import { QuantityCalculatorModal } from './QuantityCalculatorModal.tsx';
 
 interface ItemFormModalProps {
@@ -46,6 +46,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editQtyMode, setEditQtyMode] = useState<'add' | 'set'>('add');
   const [isCalcOpen, setIsCalcOpen] = useState(false);
+
+  const allItemsRef = useRef(allItems);
+  allItemsRef.current = allItems;
 
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
   const hasExistingStockEdit = Boolean(initialData && (initialData.quantity || 0) > 0);
@@ -108,7 +111,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setStatus(initialData.status || 'AKTIF');
       setKeterangan(initialData.keterangan || '');
     } else {
-      setSku('');
+      setSku(isOpen ? generateNextSequentialSku(allItemsRef.current) : '');
       setNamaBarang('');
       setBarcode(prefilledBarcode || '');
       const defaultCat = availableCategories[0] || 'Umum';
@@ -241,14 +244,26 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* SKU */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  SKU / Kode Barang <span className="text-red-500">*</span>
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    SKU / Kode Barang <span className="text-red-500">*</span>
+                  </label>
+                  {!initialData && (
+                    <button
+                      type="button"
+                      onClick={() => setSku(generateNextSequentialSku(allItems))}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 flex items-center gap-1"
+                      title="Buat nomor SKU otomatis berikutnya"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Auto SKU
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={sku}
                   onChange={(e) => setSku(e.target.value.toUpperCase())}
-                  placeholder="Contoh: SMB-005"
+                  placeholder="Contoh: SKU-001"
                   className={`w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 font-mono font-semibold ${
                     duplicateSkuItem
                       ? 'border-amber-400 dark:border-amber-500 focus:ring-amber-500 text-amber-900 dark:text-amber-200'

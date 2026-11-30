@@ -38,7 +38,12 @@ import {
 } from './lib/firebase.ts';
 import { INITIAL_ITEMS, INITIAL_USERS } from './data/seedData.ts';
 import { calculateInventoryStats } from './utils/statsUtils.ts';
-import { formatRupiah, exportInventoryToXLSX, assignSequentialMissingSKUs } from './utils/excelUtils.ts';
+import {
+  formatRupiah,
+  exportInventoryToXLSX,
+  assignSequentialMissingSKUs,
+  generateNextSequentialSku,
+} from './utils/excelUtils.ts';
 import { playScanSuccessSound, playScanWarningSound } from './utils/soundEffects.ts';
 import { findItemsByScan, extractScanCandidates } from './utils/scanUtils.ts';
 
@@ -1175,7 +1180,9 @@ export default function App() {
         showToast(`Barang ${updatedItem.namaBarang} berhasil diperbarui di Cloud.`, 'success');
         return true;
       } else {
-        const cleanSku = (itemData.sku || `SKU-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
+        const cleanSku = (
+          itemData.sku?.trim() || generateNextSequentialSku(items)
+        ).toUpperCase();
         const validNewIsiPerDus =
           itemData.isiPerDus !== undefined && Number(itemData.isiPerDus) > 0
             ? Math.max(1, Math.round(Number(itemData.isiPerDus)))
