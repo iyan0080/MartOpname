@@ -142,6 +142,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const [ecerLepas, setEcerLepas] = useState<number>(0);
   const [isSavingActive, setIsSavingActive] = useState(false);
   const [hasEditedCalc, setHasEditedCalc] = useState(false);
+  const [calcOp, setCalcOp] = useState<'add' | 'subtract'>('add');
   const [pendingNextTarget, setPendingNextTarget] = useState<
     | { type: 'switch_item'; item: InventoryItem }
     | { type: 'open_scanner' }
@@ -155,6 +156,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   useEffect(() => {
     setHasEditedCalc(false);
     setPendingNextTarget(null);
+    setCalcOp('add');
     if (activeItem) {
       setJmlBox(0);
       setIsiPerBox(
@@ -174,8 +176,11 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const safeIsi = Math.max(1, isiPerBox);
   const safeEcer = Math.max(0, ecerLepas);
   const totalCalculated = safeBox * safeIsi + safeEcer;
+  const isSubtractMode = isAdditiveStock && calcOp === 'subtract';
   const projectedFinalTotal = isAdditiveStock
-    ? (activeItem?.quantity || 0) + totalCalculated
+    ? isSubtractMode
+      ? Math.max(0, (activeItem?.quantity || 0) - totalCalculated)
+      : (activeItem?.quantity || 0) + totalCalculated
     : totalCalculated;
   const activeSystemQty = activeItem?.quantitySystem || 0;
   const activeDiff = projectedFinalTotal - activeSystemQty;
@@ -189,16 +194,18 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const saveCurrentActiveOnly = async (): Promise<boolean> => {
     if (!activeItem || isSavingActive) return false;
     setIsSavingActive(true);
+    const signedQty = isSubtractMode ? -totalCalculated : totalCalculated;
     const note =
       safeBox > 0
-        ? `Hitung Box & Eceran: (${safeBox} × ${safeIsi}) + ${safeEcer} = ${totalCalculated} ${activeSatuan}`
-        : `Hitung Fisik Station: ${totalCalculated} ${activeSatuan}`;
+        ? `${isSubtractMode ? 'Kurangi Box & Eceran' : 'Hitung Box & Eceran'}: (${safeBox} × ${safeIsi}) + ${safeEcer} = ${signedQty} ${activeSatuan}`
+        : `${isSubtractMode ? 'Kurangi Fisik Station' : 'Hitung Fisik Station'}: ${signedQty} ${activeSatuan}`;
 
-    const ok = await onSaveCountingAdjust(activeItem.id, totalCalculated, note);
+    const ok = await onSaveCountingAdjust(activeItem.id, signedQty, note);
     setIsSavingActive(false);
     if (ok) {
       setHasEditedCalc(false);
       setPendingNextTarget(null);
+      setCalcOp('add');
       setJmlBox(0);
       setEcerLepas(0);
     }
@@ -223,6 +230,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const applySelectItemIntoStation = (item: InventoryItem) => {
     setHasEditedCalc(false);
     setPendingNextTarget(null);
+    setCalcOp('add');
     onSelectCountingItem(item.id);
     setJmlBox(0);
     setIsiPerBox(
@@ -411,16 +419,39 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
           }}
           className="shrink-0 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-[#c3c6d7]/40 dark:border-slate-800 shadow-xs flex flex-col gap-3"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
               <Calculator className="w-4 h-4 text-[#004ac6] dark:text-blue-400" />
               <h3 className="text-xs font-bold text-[#131b2e] dark:text-white">
                 Kalkulator Fisik: Box Dus &amp; Eceran Rak
               </h3>
               {isAdditiveStock && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
-                  + Tambah Stok ({cleanActiveUser})
-                </span>
+                <div className="inline-flex items-center rounded-md bg-[#eaedff] dark:bg-slate-800 p-0.5 border border-[#c3c6d7]/50 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setCalcOp('add')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                      calcOp === 'add'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-[#434655] dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Tambah ({cleanActiveUser})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalcOp('subtract')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                      calcOp === 'subtract'
+                        ? 'bg-rose-600 text-white'
+                        : 'text-[#434655] dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                    <span>Kurangi</span>
+                  </button>
+                </div>
               )}
               {hasUnsavedCalc && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
@@ -442,7 +473,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     Pemberitahuan: Jumlah Barang Belum Disimpan!
                   </p>
                   <p className="text-[11px] text-amber-800 dark:text-amber-200 mt-0.5 leading-relaxed">
-                    Input untuk <strong>{activeItem.namaBarang}</strong> ({totalCalculated} {activeSatuan}) belum disimpan.{' '}
+                    Input untuk <strong>{activeItem.namaBarang}</strong> ({isSubtractMode ? `-${totalCalculated}` : totalCalculated} {activeSatuan}) belum disimpan.{' '}
                     {pendingNextTarget.type === 'switch_item'
                       ? `Simpan terlebih dahulu sebelum lanjut ke "${pendingNextTarget.item.namaBarang}"?`
                       : 'Simpan terlebih dahulu sebelum membuka kamera scan?'}
@@ -640,8 +671,14 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     ({safeBox} × {safeIsi}) + {safeEcer} ={' '}
                   </span>
                   {isAdditiveStock && activeItem ? (
-                    <span className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      +{totalCalculated} → {projectedFinalTotal} {activeSatuan}
+                    <span
+                      className={`font-mono font-extrabold text-sm tabular-nums ${
+                        isSubtractMode
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {isSubtractMode ? `-${totalCalculated}` : `+${totalCalculated}`} → {projectedFinalTotal} {activeSatuan}
                     </span>
                   ) : (
                     <span className="font-mono font-extrabold text-sm text-[#004ac6] dark:text-blue-400 tabular-nums">
@@ -672,7 +709,9 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                 disabled={isSavingActive}
                 onClick={handleSaveAndNext}
                 className={`w-full h-10 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 shadow-xs active:scale-[0.98] transition-all ${
-                  isAdditiveStock
+                  isSubtractMode
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : isAdditiveStock
                     ? 'bg-emerald-600 hover:bg-emerald-700'
                     : 'bg-[#004ac6] hover:bg-[#003ea8] dark:bg-blue-600 dark:hover:bg-blue-700'
                 }`}
@@ -687,7 +726,9 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {isAdditiveStock
-                        ? `Tambah (+${totalCalculated} → ${projectedFinalTotal} ${activeSatuan}) & Lanjut`
+                        ? isSubtractMode
+                          ? `Kurangi (-${totalCalculated} → ${projectedFinalTotal} ${activeSatuan}) & Lanjut`
+                          : `Tambah (+${totalCalculated} → ${projectedFinalTotal} ${activeSatuan}) & Lanjut`
                         : 'Simpan & Lanjut Item Berikutnya'}
                     </span>
                   </>

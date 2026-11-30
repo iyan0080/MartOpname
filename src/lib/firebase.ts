@@ -260,11 +260,15 @@ export async function saveQuantityUpdateToFirestore(
         const deltaInput = Math.round(Number(params.inputValue) || 0);
         nextQty = Math.max(0, serverQty + deltaInput);
         const appliedDelta = nextQty - serverQty;
-        const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
-        if (nextUserVal > 0) {
-          nextUserCounts[cleanUser] = nextUserVal;
+        if (nextQty === 0) {
+          nextUserCounts = {};
         } else {
-          delete nextUserCounts[cleanUser];
+          const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
+          if (nextUserVal > 0) {
+            nextUserCounts[cleanUser] = nextUserVal;
+          } else {
+            delete nextUserCounts[cleanUser];
+          }
         }
         wasMergedAdditive = true;
       } else {

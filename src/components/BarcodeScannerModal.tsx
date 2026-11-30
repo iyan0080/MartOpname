@@ -8,6 +8,7 @@ import {
   Zap,
   Volume2,
   Plus,
+  Minus,
   CheckCircle,
   AlertTriangle,
   Calculator,
@@ -119,6 +120,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [manualCalcQty, setManualCalcQty] = useState<number | ''>('');
   const [isSavingQty, setIsSavingQty] = useState(false);
   const [hasEditedCalc, setHasEditedCalc] = useState(false);
+  const [calcOp, setCalcOp] = useState<'add' | 'subtract'>('add');
 
   type PendingUnsavedAction =
     | { type: 'next_code'; code: string; nextItemName?: string }
@@ -233,8 +235,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     return Math.max(0, total);
   }, [dusCount, isiPerDus, packCount, isiPerPack, pcsExtra, manualCalcQty]);
 
+  const isSubtractStockMode = isAdditiveStockMode && calcOp === 'subtract';
   const projectedFinalTotal = isAdditiveStockMode
-    ? (activeItem?.quantity || 0) + calculatedTotal
+    ? isSubtractStockMode
+      ? Math.max(0, (activeItem?.quantity || 0) - calculatedTotal)
+      : (activeItem?.quantity || 0) + calculatedTotal
     : calculatedTotal;
 
   const hasUnsavedChanges = Boolean(
@@ -252,6 +257,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   useEffect(() => {
     setHasEditedCalcSync(false);
     setPendingUnsavedAction(null);
+    setCalcOp('add');
     if (activeItem) {
       if (activeItem.isiPerDus && activeItem.isiPerDus > 0) {
         setIsiPerDus(Math.max(1, Math.round(activeItem.isiPerDus)));
@@ -616,6 +622,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setPackCount('');
       setPcsExtra('');
       setManualCalcQty('');
+      setCalcOp('add');
       setZoomRange(null);
       setZoomLevel(1);
       setHasTorch(false);
@@ -1101,17 +1108,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       parts.push(`${pcsExtra || 0} pcs`);
     }
 
+    const isSubtract = isAdditiveStockMode && calcOp === 'subtract';
+    const signedTotal = isSubtract ? -calculatedTotal : calculatedTotal;
     const note =
       parts.length > 0
-        ? `Kalkulator: ${parts.join(' + ')} = ${calculatedTotal} pcs`
-        : `Kalkulator: ${calculatedTotal} pcs`;
+        ? `${isSubtract ? 'Kurangi Stok' : 'Kalkulator'}: ${parts.join(' + ')} = ${signedTotal} pcs`
+        : `${isSubtract ? 'Kurangi Stok' : 'Kalkulator'}: ${signedTotal} pcs`;
 
     const quantityMode: 'add' | 'set' = 'add';
 
     try {
       const success = await onApplyCalculatedQty(
         activeItem.id,
-        calculatedTotal,
+        signedTotal,
         note,
         validIsiPerDus,
         validIsiPerPack,
@@ -1119,17 +1128,23 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       );
 
       if (success) {
-        const expectedFinalQty = (activeItem.quantity || 0) + calculatedTotal;
+        const prevQty = Math.max(0, activeItem.quantity || 0);
+        const expectedFinalQty = Math.max(0, prevQty + signedTotal);
+        const appliedDelta = expectedFinalQty - prevQty;
         const nextUserCounts: Record<string, number> = { ...(activeItem.userCounts || {}) };
         if (
-          (activeItem.quantity || 0) > 0 &&
+          prevQty > 0 &&
           Object.keys(nextUserCounts).length === 0 &&
           activeItem.lastUpdatedBy
         ) {
-          nextUserCounts[activeItem.lastUpdatedBy.trim().toUpperCase()] = activeItem.quantity;
+          nextUserCounts[activeItem.lastUpdatedBy.trim().toUpperCase()] = prevQty;
         }
-        if (calculatedTotal > 0) {
-          nextUserCounts[cleanActiveUser] = (nextUserCounts[cleanActiveUser] || 0) + calculatedTotal;
+        if (expectedFinalQty === 0) {
+          Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+        } else if (appliedDelta !== 0) {
+          const nextUserVal = Math.max(0, (nextUserCounts[cleanActiveUser] || 0) + appliedDelta);
+          if (nextUserVal > 0) nextUserCounts[cleanActiveUser] = nextUserVal;
+          else delete nextUserCounts[cleanActiveUser];
         }
         const updatedItem: InventoryItem = {
           ...activeItem,
@@ -1141,9 +1156,16 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         };
         playScanSuccessSound();
         setLastScannedItem(updatedItem);
-        setLastResultBadge(isAdditiveStockMode ? `+${calculatedTotal} Ditambahkan` : 'Tersimpan');
+        setLastResultBadge(
+          isAdditiveStockMode
+            ? isSubtract
+              ? `-${calculatedTotal} Dikurangi`
+              : `+${calculatedTotal} Ditambahkan`
+            : 'Tersimpan'
+        );
         setScanStatus('success');
         setHasEditedCalcSync(false);
+        setCalcOp('add');
         setDusCount('');
         setPackCount('');
         setPcsExtra('');
@@ -1495,7 +1517,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     Pemberitahuan: Jumlah Barang Belum Disimpan!
                   </h4>
                   <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5 leading-relaxed">
-                    Input untuk <strong>{activeItem.namaBarang}</strong> ({calculatedTotal} pcs) belum disimpan.{' '}
+                    Input untuk <strong>{activeItem.namaBarang}</strong> ({isSubtractStockMode ? `-${calculatedTotal}` : calculatedTotal} pcs) belum disimpan.{' '}
                     {pendingUnsavedAction.type === 'next_code'
                       ? `Simpan terlebih dahulu sebelum lanjut ke ${
                           pendingUnsavedAction.nextItemName
@@ -1540,7 +1562,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg flex items-center gap-1 shadow-xs cursor-pointer"
                 >
                   <CheckCircle className="w-3.5 h-3.5" />
-                  <span>{isSavingQty ? 'Menyimpan...' : `Simpan (${calculatedTotal} pcs) & Lanjut`}</span>
+                  <span>
+                    {isSavingQty
+                      ? 'Menyimpan...'
+                      : `Simpan (${isSubtractStockMode ? `-${calculatedTotal}` : calculatedTotal} pcs) & Lanjut`}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1593,8 +1619,48 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </span>
                   </p>
                   {isAdditiveStockMode && (
-                    <div className="mt-1.5 px-2 py-1 rounded-md bg-emerald-100/90 dark:bg-emerald-950/60 border border-emerald-300/70 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200 font-medium">
-                      Mode <strong>+ Tambah Stok ({cleanActiveUser})</strong>: input Anda akan <strong>ditambahkan</strong> ke stok saat ini ({activeItem.quantity} pcs{activeItem.lastUpdatedBy ? ` · ${activeItem.lastUpdatedBy}` : ''}).
+                    <div
+                      className={`mt-1.5 px-2 py-1.5 rounded-md border text-[11px] font-medium flex flex-wrap items-center justify-between gap-2 ${
+                        isSubtractStockMode
+                          ? 'bg-rose-100/90 dark:bg-rose-950/60 border-rose-300/70 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                          : 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-300/70 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                      }`}
+                    >
+                      <span>
+                        Mode{' '}
+                        <strong>
+                          {isSubtractStockMode ? `- Kurangi Stok (${cleanActiveUser})` : `+ Tambah Stok (${cleanActiveUser})`}
+                        </strong>
+                        : input{' '}
+                        <strong>{isSubtractStockMode ? 'dikurangi dari' : 'ditambahkan ke'}</strong>{' '}
+                        {activeItem.quantity} pcs
+                      </span>
+                      <div className="inline-flex items-center rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setCalcOp('add')}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                            calcOp === 'add'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Tambah</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalcOp('subtract')}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                            calcOp === 'subtract'
+                              ? 'bg-rose-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          <Minus className="w-2.5 h-2.5" />
+                          <span>Kurangi</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1624,11 +1690,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   <span className="flex items-center gap-1">
                     <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                     {isAdditiveStockMode
-                      ? `Tambah Stok ${cleanActiveUser} (Dus + RTG/Pack + Satuan):`
+                      ? isSubtractStockMode
+                        ? `Kurangi Stok ${cleanActiveUser} (Dus + RTG/Pack + Satuan):`
+                        : `Tambah Stok ${cleanActiveUser} (Dus + RTG/Pack + Satuan):`
                       : 'Hitung (Dus + RTG/Pack + Satuan):'}
                   </span>
-                  <span className="font-mono text-blue-600 dark:text-blue-400">
-                    {isAdditiveStockMode ? `+${calculatedTotal} pcs` : `= ${calculatedTotal} pcs`}
+                  <span
+                    className={`font-mono ${
+                      isSubtractStockMode
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-blue-600 dark:text-blue-400'
+                    }`}
+                  >
+                    {isAdditiveStockMode
+                      ? `${isSubtractStockMode ? '-' : '+'}${calculatedTotal} pcs`
+                      : `= ${calculatedTotal} pcs`}
                   </span>
                 </div>
 
@@ -1769,9 +1845,25 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     {isAdditiveStockMode ? (
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-slate-500 dark:text-slate-400 font-mono">
-                          {activeItem.quantity} + <strong className="text-blue-600 dark:text-blue-400">{calculatedTotal}</strong> =
+                          {activeItem.quantity} {isSubtractStockMode ? '-' : '+'}{' '}
+                          <strong
+                            className={
+                              isSubtractStockMode
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-blue-600 dark:text-blue-400'
+                            }
+                          >
+                            {calculatedTotal}
+                          </strong>{' '}
+                          =
                         </span>
-                        <strong className="text-sm font-mono text-emerald-600 dark:text-emerald-400 font-bold">
+                        <strong
+                          className={`text-sm font-mono font-bold ${
+                            isSubtractStockMode
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
                           {projectedFinalTotal} pcs
                         </strong>
                       </div>
@@ -1797,6 +1889,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       onClick={() => {
                         setHasEditedCalcSync(false);
                         setPendingUnsavedAction(null);
+                        setCalcOp('add');
                         setDusCount('');
                         setPackCount('');
                         setPcsExtra('');
@@ -1813,13 +1906,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       type="button"
                       disabled={isSavingQty}
                       onClick={handleSaveCalculatedQuantity}
-                      className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                      className={`px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer ${
+                        isSubtractStockMode
+                          ? 'bg-rose-600 hover:bg-rose-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
                     >
                       <CheckCircle className="w-4 h-4" />
                       {isSavingQty
                         ? 'Menyimpan...'
                         : isAdditiveStockMode
-                        ? `Tambah (+${calculatedTotal} → ${projectedFinalTotal} pcs)`
+                        ? isSubtractStockMode
+                          ? `Kurangi (-${calculatedTotal} → ${projectedFinalTotal} pcs)`
+                          : `Tambah (+${calculatedTotal} → ${projectedFinalTotal} pcs)`
                         : `Simpan (${calculatedTotal} pcs)`}
                     </button>
                   </div>
@@ -1866,6 +1965,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       type="button"
                       onClick={() => {
                         setHasEditedCalcSync(false);
+                        setCalcOp('add');
                         setDusCount('');
                         setPackCount('');
                         setPcsExtra('');

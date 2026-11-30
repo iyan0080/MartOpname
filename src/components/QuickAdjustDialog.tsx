@@ -27,7 +27,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   onSaveAdjust,
 }) => {
   const [qty, setQty] = useState<number>(0);
-  const [adjustMode, setAdjustMode] = useState<'add' | 'set'>('add');
+  const [adjustMode, setAdjustMode] = useState<'add' | 'subtract' | 'set'>('add');
   const [notes, setNotes] = useState('');
   const [isiPerDus, setIsiPerDus] = useState<number | undefined>(undefined);
   const [isiPerPack, setIsiPerPack] = useState<number | undefined>(undefined);
@@ -39,6 +39,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
   const hasExistingStock = Boolean(item && (item.quantity || 0) > 0);
   const isAdditiveActive = hasExistingStock && adjustMode === 'add';
+  const isSubtractActive = hasExistingStock && adjustMode === 'subtract';
 
   useEffect(() => {
     if (item) {
@@ -65,7 +66,11 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   if (!isOpen || !item) return null;
 
   const currentSysQty = item.quantitySystem || 0;
-  const finalQty = isAdditiveActive ? (item.quantity || 0) + qty : qty;
+  const finalQty = isAdditiveActive
+    ? (item.quantity || 0) + qty
+    : isSubtractActive
+    ? Math.max(0, (item.quantity || 0) - qty)
+    : qty;
   const selisih = finalQty - currentSysQty;
   const modalPerUnit = item.hargaModal || 0;
   const totalModalBarang = finalQty * modalPerUnit;
@@ -73,13 +78,15 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
   const handleApply = async () => {
     setIsSubmitting(true);
+    const modeToSend: 'add' | 'set' = hasExistingStock && adjustMode === 'set' ? 'set' : 'add';
+    const qtyToSend = isSubtractActive ? -qty : qty;
     const success = await onSaveAdjust(
       item.id,
-      qty,
+      qtyToSend,
       notes,
       isiPerDus,
       isiPerPack,
-      hasExistingStock ? adjustMode : 'add'
+      modeToSend
     );
     setIsSubmitting(false);
     if (success) {
@@ -139,33 +146,66 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
             <div>
               {hasExistingStock && (
                 <div
-                  className={`mb-3 p-2.5 rounded-lg border text-xs space-y-1 ${
+                  className={`mb-3 p-2.5 rounded-lg border text-xs space-y-1.5 ${
                     isAdditiveActive
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                      : isSubtractActive
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70 text-rose-900 dark:text-rose-200'
                       : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-bold">
                       {isAdditiveActive
-                        ? `+ Mode Tambah Stok (${cleanActiveUser})`
-                        : `Mode Koreksi Total (${cleanActiveUser})`}
+                        ? `+ Tambah Stok (${cleanActiveUser})`
+                        : isSubtractActive
+                        ? `- Kurangi Stok (${cleanActiveUser})`
+                        : `Koreksi Total (${cleanActiveUser})`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isAdditiveActive) {
-                          setAdjustMode('set');
-                          setQty(item.quantity || 0);
-                        } else {
+                    <div className="inline-flex items-center rounded bg-white/90 dark:bg-slate-800 border border-current/20 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
                           setAdjustMode('add');
                           setQty(0);
-                        }
-                      }}
-                      className="px-2 py-0.5 rounded text-[10px] font-bold bg-white/80 dark:bg-slate-800 border border-current/20 hover:opacity-80 transition-opacity"
-                    >
-                      {isAdditiveActive ? 'Koreksi Total' : 'Mode + Tambah'}
-                    </button>
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                          adjustMode === 'add'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        + Tambah
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustMode('subtract');
+                          setQty(0);
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                          adjustMode === 'subtract'
+                            ? 'bg-rose-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        - Kurangi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustMode('set');
+                          setQty(item.quantity || 0);
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                          adjustMode === 'set'
+                            ? 'bg-amber-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        Koreksi
+                      </button>
+                    </div>
                   </div>
                   <p className="text-[11px] opacity-90">
                     {isAdditiveActive ? (
@@ -173,6 +213,13 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                         Stok saat ini{item.lastUpdatedBy ? ` (${item.lastUpdatedBy})` : ''}:{' '}
                         <strong className="font-mono">{item.quantity} pcs</strong>. Input akan{' '}
                         <strong>ditambahkan</strong> ({item.quantity} + {qty} ={' '}
+                        <strong className="font-mono">{finalQty} pcs</strong>).
+                      </>
+                    ) : isSubtractActive ? (
+                      <>
+                        Stok saat ini{item.lastUpdatedBy ? ` (${item.lastUpdatedBy})` : ''}:{' '}
+                        <strong className="font-mono">{item.quantity} pcs</strong>. Input akan{' '}
+                        <strong>dikurangi</strong> ({item.quantity} - {qty} ={' '}
                         <strong className="font-mono">{finalQty} pcs</strong>).
                       </>
                     ) : (
@@ -189,6 +236,8 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   {isAdditiveActive
                     ? `Tambahan Stok Fisik oleh ${cleanActiveUser}:`
+                    : isSubtractActive
+                    ? `Pengurangan Stok Fisik oleh ${cleanActiveUser}:`
                     : 'Stok Fisik Terhitung Saat Ini:'}
                 </label>
                 <button
@@ -245,13 +294,13 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 >
                   +10
                 </button>
-                {isAdditiveActive ? (
+                {isAdditiveActive || isSubtractActive ? (
                   <button
                     type="button"
                     onClick={() => setQty(0)}
                     className="px-2.5 py-1 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-md"
                   >
-                    Reset Tambahan (0)
+                    {isSubtractActive ? 'Reset Pengurangan (0)' : 'Reset Tambahan (0)'}
                   </button>
                 ) : (
                   <button
@@ -267,15 +316,23 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
             {/* Modal & Discrepancy Card */}
             <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
-              {isAdditiveActive && (
+              {(isAdditiveActive || isSubtractActive) && (
                 <>
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
                     <span>Stok Saat Ini{item.lastUpdatedBy ? ` (${item.lastUpdatedBy})` : ''}:</span>
                     <span className="font-mono font-semibold">{item.quantity} pcs</span>
                   </div>
-                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
-                    <span>Tambahan ({cleanActiveUser}):</span>
-                    <span className="font-mono font-bold">+{qty} pcs</span>
+                  <div
+                    className={`flex justify-between ${
+                      isSubtractActive
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    <span>{isSubtractActive ? `Pengurangan (${cleanActiveUser}):` : `Tambahan (${cleanActiveUser}):`}</span>
+                    <span className="font-mono font-bold">
+                      {isSubtractActive ? `-${qty}` : `+${qty}`} pcs
+                    </span>
                   </div>
                   <div className="flex justify-between text-slate-900 dark:text-white font-bold pb-1 border-b border-slate-200 dark:border-slate-700">
                     <span>Total Akhir Fisik:</span>
@@ -341,12 +398,18 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 disabled={isSubmitting}
                 onClick={handleApply}
                 className={`px-5 py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors ${
-                  isAdditiveActive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+                  isSubtractActive
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : isAdditiveActive
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
                 }`}
               >
                 <Check className="w-4 h-4" />
                 {isSubmitting
                   ? 'Menyimpan ke Cloud...'
+                  : isSubtractActive
+                  ? `Kurangi & Simpan (-${qty} → ${finalQty} pcs)`
                   : isAdditiveActive
                   ? `Tambah & Simpan (+${qty} → ${finalQty} pcs)`
                   : 'Simpan ke Cloud'}

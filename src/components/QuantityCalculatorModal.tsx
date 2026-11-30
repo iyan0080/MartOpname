@@ -6,6 +6,7 @@ import {
   Layers,
   Search,
   Plus,
+  Minus,
   Barcode,
 } from 'lucide-react';
 import { InventoryItem } from '../types/inventory.ts';
@@ -40,6 +41,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
 }) => {
   // Calculation mode: 'standard' (aritmatika & dus) | 'grid' (baris x tumpukan)
   const [calcMode, setCalcMode] = useState<'standard' | 'grid'>('standard');
+  const [stockOp, setStockOp] = useState<'add' | 'subtract'>('add');
 
   // Standard calculator state
   const [displayExp, setDisplayExp] = useState('0');
@@ -129,6 +131,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
       setGridDepth(0);
       setGridExtra(0);
       setCalcMode('standard');
+      setStockOp('add');
       setSelectionError(null);
       return;
     }
@@ -169,6 +172,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     setGridDepth(0);
     setGridExtra(0);
     setCalcMode('standard');
+    setStockOp('add');
     setSelectionError(null);
   }, [targetItem, isOpen, cleanActiveUser, disableAdditiveInit]);
 
@@ -326,13 +330,16 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     setSelectionError(null);
 
     const currentItem = targetItem || items.find((i) => i.id === currentTargetId);
-    const quantityMode: 'add' | 'set' = isItemAdditiveForUser(currentItem) ? 'add' : 'set';
+    const additiveItem = isItemAdditiveForUser(currentItem);
+    const quantityMode: 'add' | 'set' = additiveItem ? 'add' : 'set';
+    const isSubtracting = additiveItem && stockOp === 'subtract';
+    const signedCalcResult = isSubtracting ? -calcResult : calcResult;
 
     setIsApplying(true);
     const success = await onApplyQuantity(
       currentTargetId,
-      calcResult,
-      `Dihitung via kalkulator: ${displayExp} = ${calcResult} pcs`,
+      signedCalcResult,
+      `${isSubtracting ? 'Dikurangi via kalkulator' : 'Dihitung via kalkulator'}: ${displayExp} = ${signedCalcResult} pcs`,
       resolvedIsi,
       resolvedIsiPack,
       quantityMode
@@ -342,6 +349,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     if (success) {
       setDisplayExp('0');
       setCalcResult(0);
+      setStockOp('add');
       setGridFacing(0);
       setGridDepth(0);
       setGridExtra(0);
@@ -352,8 +360,11 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
 
   const selectedItemObj = targetItem || items.find((i) => i.id === selectedItemId);
   const isAdditiveMode = isItemAdditiveForUser(selectedItemObj);
+  const isSubtractMode = isAdditiveMode && stockOp === 'subtract';
   const projectedTotal = isAdditiveMode
-    ? (selectedItemObj?.quantity || 0) + calcResult
+    ? isSubtractMode
+      ? Math.max(0, (selectedItemObj?.quantity || 0) - calcResult)
+      : (selectedItemObj?.quantity || 0) + calcResult
     : calcResult;
 
   // Filter items for standalone selection
@@ -462,9 +473,32 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   · Sistem: <strong>{selectedItemObj.quantitySystem}</strong> {selectedItemObj.satuan || 'pcs'}
                 </span>
                 {isAdditiveMode && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0">
-                    + Tambah Stok ({cleanActiveUser})
-                  </span>
+                  <div className="inline-flex items-center rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setStockOp('add')}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                        stockOp === 'add'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Tambah</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStockOp('subtract')}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 transition-colors cursor-pointer ${
+                        stockOp === 'subtract'
+                          ? 'bg-rose-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <Minus className="w-2.5 h-2.5" />
+                      <span>Kurangi</span>
+                    </button>
+                  </div>
                 )}
               </div>
               <h3
@@ -476,9 +510,18 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                 {selectedItemObj.namaBarang}
               </h3>
               {isAdditiveMode && (
-                <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium mt-0.5">
-                  Input Anda ditambahkan ke stok saat ini ({selectedItemObj.quantity} pcs
-                  {selectedItemObj.lastUpdatedBy ? ` · ${selectedItemObj.lastUpdatedBy}` : ''}) → Total:{' '}
+                <p
+                  className={`text-[10px] font-medium mt-0.5 ${
+                    isSubtractMode
+                      ? 'text-rose-700 dark:text-rose-300'
+                      : 'text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {isSubtractMode
+                    ? `Input ${cleanActiveUser} dikurangi dari stok saat ini (${selectedItemObj.quantity} pcs) → Total: `
+                    : `Input ${cleanActiveUser} ditambahkan ke stok saat ini (${selectedItemObj.quantity} pcs${
+                        selectedItemObj.lastUpdatedBy ? ` · ${selectedItemObj.lastUpdatedBy}` : ''
+                      }) → Total: `}
                   <strong className="font-mono">{projectedTotal} pcs</strong>
                 </p>
               )}
@@ -518,6 +561,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                     type="button"
                     onClick={() => {
                       setSelectedItemId(item.id);
+                      setStockOp('add');
                       const additiveInit = isItemAdditiveForUser(item);
                       setDisplayExp(additiveInit ? '0' : String(item.quantity || '0'));
                       setCalcResult(additiveInit ? 0 : item.quantity || 0);
@@ -616,9 +660,11 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
             <div
               className={`text-right ${
                 isUltraCompactHeight ? 'text-xl' : isCompactHeight ? 'text-2xl' : 'text-3xl'
-              } font-bold tracking-tight text-emerald-400 mt-0.5 flex items-baseline justify-end gap-1.5`}
+              } font-bold tracking-tight ${
+                isSubtractMode ? 'text-rose-400' : 'text-emerald-400'
+              } mt-0.5 flex items-baseline justify-end gap-1.5`}
             >
-              <span>{calcResult}</span>
+              <span>{isSubtractMode ? `-${calcResult}` : calcResult}</span>
               <span className="text-xs sm:text-sm font-sans font-normal text-slate-400">pcs</span>
             </div>
           </div>
@@ -1005,8 +1051,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
           <div className="text-xs text-slate-500 dark:text-slate-400 font-mono shrink-0">
             {isAdditiveMode && selectedItemObj ? (
               <span>
-                Total: {selectedItemObj.quantity}+{calcResult} ={' '}
-                <strong className="text-emerald-600 dark:text-emerald-400 text-sm">{projectedTotal} pcs</strong>
+                Total: {selectedItemObj.quantity}
+                {isSubtractMode ? `-${calcResult}` : `+${calcResult}`} ={' '}
+                <strong
+                  className={`text-sm ${
+                    isSubtractMode
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {projectedTotal} pcs
+                </strong>
               </span>
             ) : (
               <span>
@@ -1029,7 +1084,11 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               disabled={isApplying}
               onClick={handleApply}
               className={`px-3.5 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors truncate ${
-                isAdditiveMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+                isSubtractMode
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : isAdditiveMode
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-blue-600 hover:bg-blue-700'
               }`}
             >
               <Check className="w-4 h-4 shrink-0" />
@@ -1039,7 +1098,9 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   : onSelectResult
                   ? `Pilih ${calcResult} pcs`
                   : isAdditiveMode && selectedItemObj
-                  ? `Tambah +${calcResult} → ${projectedTotal} pcs`
+                  ? isSubtractMode
+                    ? `Kurangi -${calcResult} → ${projectedTotal} pcs`
+                    : `Tambah +${calcResult} → ${projectedTotal} pcs`
                   : selectedItemObj
                   ? `Terapkan ${calcResult} pcs (${selectedItemObj.sku})`
                   : `Gunakan Hasil (${calcResult} pcs)`}

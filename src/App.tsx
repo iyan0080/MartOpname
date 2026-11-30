@@ -1418,9 +1418,13 @@ export default function App() {
 
       const resolvedMode: 'add' | 'set' = quantityMode || 'add';
 
-      const safeInput = Math.max(0, Math.round(Number(inputQuantity) || 0));
+      const signedInput =
+        resolvedMode === 'add'
+          ? Math.round(Number(inputQuantity) || 0)
+          : Math.max(0, Math.round(Number(inputQuantity) || 0));
       const optimisticNewQty =
-        resolvedMode === 'add' ? prevQty + safeInput : safeInput;
+        resolvedMode === 'add' ? Math.max(0, prevQty + signedInput) : signedInput;
+      const appliedDelta = optimisticNewQty - prevQty;
 
       const resolvedIsiPerDus =
         isiPerDus !== undefined && Number(isiPerDus) > 0
@@ -1437,8 +1441,12 @@ export default function App() {
         nextUserCounts[targetLastUser] = prevQty;
       }
       if (resolvedMode === 'add') {
-        if (safeInput > 0) {
-          nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + safeInput;
+        if (optimisticNewQty === 0) {
+          Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+        } else if (appliedDelta !== 0) {
+          const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
+          if (nextUserVal > 0) nextUserCounts[cleanUser] = nextUserVal;
+          else delete nextUserCounts[cleanUser];
         }
       } else if (optimisticNewQty === 0) {
         Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
@@ -1471,10 +1479,17 @@ export default function App() {
       if (soundEnabled) playScanSuccessSound();
 
       if (resolvedMode === 'add') {
-        showToast(
-          `+${safeInput} ${target.namaBarang} ditambahkan (${prevQty} → ${optimisticNewQty} pcs).`,
-          'success'
-        );
+        if (signedInput < 0) {
+          showToast(
+            `${appliedDelta} ${target.namaBarang} dikurangi (${prevQty} → ${optimisticNewQty} pcs).`,
+            'success'
+          );
+        } else {
+          showToast(
+            `+${signedInput} ${target.namaBarang} ditambahkan (${prevQty} → ${optimisticNewQty} pcs).`,
+            'success'
+          );
+        }
       } else {
         showToast(`Stok fisik ${target.namaBarang} diset ke ${optimisticNewQty} pcs.`, 'success');
       }
@@ -1484,11 +1499,11 @@ export default function App() {
         itemId,
         activeUser: cleanUser,
         mode: resolvedMode,
-        inputValue: safeInput,
+        inputValue: signedInput,
         expectedBaseQty: prevQty,
         notes:
           resolvedMode === 'add' && notes
-            ? `[Tambah +${safeInput} oleh ${cleanUser}] ${notes}`
+            ? `[${signedInput < 0 ? `Kurang ${appliedDelta}` : `Tambah +${signedInput}`} oleh ${cleanUser}] ${notes}`
             : notes,
         isiPerDus: resolvedIsiPerDus,
         isiPerPack: resolvedIsiPerPack,
@@ -1508,13 +1523,15 @@ export default function App() {
             namaBarang: target.namaBarang,
             barcode: target.barcode,
             user: cleanUser,
-            action: txResult.wasMergedAdditive ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
+            action: txResult.wasMergedAdditive && txResult.delta >= 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
             previousQty: txResult.previousQty,
             newQty: txResult.newQty,
             delta: txResult.delta,
             notes:
               txResult.wasMergedAdditive
-                ? `Tambah +${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
+                ? txResult.delta < 0
+                  ? `Kurangi ${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
+                  : `Tambah +${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
                 : notes || target.keterangan,
             timestamp: txResult.updatedItem.updatedAt,
           };
