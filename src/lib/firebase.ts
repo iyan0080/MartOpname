@@ -10,6 +10,7 @@ import {
   deleteDoc,
   onSnapshot,
   writeBatch,
+  runTransaction,
   query,
   orderBy,
   limit,
@@ -137,39 +138,214 @@ export async function fetchLogsFromFirestore(): Promise<ScanAuditLog[]> {
   }
 }
 
+// Build sanitized InventoryItem payload for Firestore
+function buildSanitizedItemPayload(item: InventoryItem): Record<string, any> {
+  const validIsiPerDus =
+    item.isiPerDus !== undefined && item.isiPerDus !== null && Number(item.isiPerDus) > 0
+      ? Math.max(1, Math.round(Number(item.isiPerDus)))
+      : undefined;
+  const validIsiPerPack =
+    item.isiPerPack !== undefined && item.isiPerPack !== null && Number(item.isiPerPack) > 0
+      ? Math.max(1, Math.round(Number(item.isiPerPack)))
+      : undefined;
+
+  const cleanUserCounts: Record<string, number> = {};
+  if (item.userCounts && typeof item.userCounts === 'object') {
+    for (const [k, v] of Object.entries(item.userCounts)) {
+      const cleanKey = (k || '').trim().toUpperCase();
+      const numVal = Math.max(0, Math.round(Number(v) || 0));
+      if (cleanKey && numVal > 0) {
+        cleanUserCounts[cleanKey] = numVal;
+      }
+    }
+  }
+
+  return sanitizeForFirestore({
+    ...item,
+    sku: (item.sku || '').trim().toUpperCase(),
+    namaBarang: (item.namaBarang || '').trim(),
+    barcode: (item.barcode || '').trim(),
+    kategori: (item.kategori || 'Umum').trim(),
+    satuan: (item.satuan || 'pcs').trim(),
+    isiPerDus: validIsiPerDus,
+    isiPerPack: validIsiPerPack,
+    quantity: Math.max(0, Number(item.quantity) || 0),
+    quantitySystem: Math.max(0, Number(item.quantitySystem) || 0),
+    stokAwal: Math.max(0, Number(item.stokAwal !== undefined ? item.stokAwal : item.quantitySystem) || 0),
+    stokMinimum: Math.max(0, Number(item.stokMinimum) || 5),
+    hargaModal: Math.max(0, Number(item.hargaModal) || 0),
+    hargaJual: Math.max(0, Number(item.hargaJual) || 0),
+    status: item.status || 'AKTIF',
+    keterangan: item.keterangan || '',
+    lastUpdatedBy: item.lastUpdatedBy || 'Petugas',
+    ...(Object.keys(cleanUserCounts).length > 0 ? { userCounts: cleanUserCounts } : { userCounts: {} }),
+    updatedAt: item.updatedAt || new Date().toISOString(),
+  });
+}
+
 // Save or update an item in Firestore (Sanitized & Automatic Cloud Persistence)
 export async function saveItemToFirestore(item: InventoryItem): Promise<void> {
   const path = `items/${item.id}`;
   try {
-    const validIsiPerDus =
-      item.isiPerDus !== undefined && item.isiPerDus !== null && Number(item.isiPerDus) > 0
-        ? Math.max(1, Math.round(Number(item.isiPerDus)))
-        : undefined;
-    const validIsiPerPack =
-      item.isiPerPack !== undefined && item.isiPerPack !== null && Number(item.isiPerPack) > 0
-        ? Math.max(1, Math.round(Number(item.isiPerPack)))
-        : undefined;
-    const sanitized = sanitizeForFirestore({
-      ...item,
-      sku: (item.sku || '').trim().toUpperCase(),
-      namaBarang: (item.namaBarang || '').trim(),
-      barcode: (item.barcode || '').trim(),
-      kategori: (item.kategori || 'Umum').trim(),
-      satuan: (item.satuan || 'pcs').trim(),
-      isiPerDus: validIsiPerDus,
-      isiPerPack: validIsiPerPack,
-      quantity: Math.max(0, Number(item.quantity) || 0),
-      quantitySystem: Math.max(0, Number(item.quantitySystem) || 0),
-      stokAwal: Math.max(0, Number(item.stokAwal !== undefined ? item.stokAwal : item.quantitySystem) || 0),
-      stokMinimum: Math.max(0, Number(item.stokMinimum) || 5),
-      hargaModal: Math.max(0, Number(item.hargaModal) || 0),
-      hargaJual: Math.max(0, Number(item.hargaJual) || 0),
-      status: item.status || 'AKTIF',
-      keterangan: item.keterangan || '',
-      lastUpdatedBy: item.lastUpdatedBy || 'Petugas',
-      updatedAt: item.updatedAt || new Date().toISOString(),
-    });
+    const sanitized = buildSanitizedItemPayload(item);
     await setDoc(doc(db, 'items', item.id), sanitized);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface QuantityTransactionParams {
+  itemId: string;
+  activeUser: string;
+  mode: 'add' | 'set';
+  inputValue: number;
+  expectedBaseQty?: number;
+  notes?: string;
+  isiPerDus?: number;
+  isiPerPack?: number;
+  fallbackItem?: InventoryItem;
+}
+
+export interface QuantityTransactionResult {
+  previousQty: number;
+  newQty: number;
+  delta: number;
+  updatedItem: InventoryItem;
+  wasMergedAdditive: boolean;
+}
+
+// Atomic Firestore transaction for stock updates:
+// - In 'add' mode, always adds inputValue to live server quantity.
+// - In 'set' mode, if a DIFFERENT user already updated server quantity (or updated concurrently),
+//   automatically adds/applies delta so multi-user inputs never overwrite each other.
+export async function saveQuantityUpdateToFirestore(
+  params: QuantityTransactionParams
+): Promise<QuantityTransactionResult> {
+  const path = `items/${params.itemId}`;
+  const itemRef = doc(db, 'items', params.itemId);
+  const cleanUser = (params.activeUser || 'Petugas').trim().toUpperCase();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(itemRef);
+      const baseData: InventoryItem | undefined = snap.exists()
+        ? (snap.data() as InventoryItem)
+        : params.fallbackItem;
+
+      if (!baseData) {
+        throw new Error(`Item ${params.itemId} tidak ditemukan di Cloud.`);
+      }
+
+      const serverQty = Math.max(0, Math.round(Number(baseData.quantity) || 0));
+      const serverLastUser = (baseData.lastUpdatedBy || '').trim().toUpperCase();
+
+      const prevUserCounts: Record<string, number> = {};
+      if (baseData.userCounts && typeof baseData.userCounts === 'object') {
+        for (const [k, v] of Object.entries(baseData.userCounts)) {
+          const nk = (k || '').trim().toUpperCase();
+          const nv = Math.max(0, Math.round(Number(v) || 0));
+          if (nk && nv > 0) prevUserCounts[nk] = nv;
+        }
+      }
+      if (serverQty > 0 && Object.keys(prevUserCounts).length === 0 && serverLastUser) {
+        prevUserCounts[serverLastUser] = serverQty;
+      }
+
+      let nextQty = serverQty;
+      let nextUserCounts: Record<string, number> = { ...prevUserCounts };
+      let wasMergedAdditive = false;
+
+      if (params.mode === 'add') {
+        const deltaInput = Math.round(Number(params.inputValue) || 0);
+        nextQty = Math.max(0, serverQty + deltaInput);
+        const appliedDelta = nextQty - serverQty;
+        const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
+        if (nextUserVal > 0) {
+          nextUserCounts[cleanUser] = nextUserVal;
+        } else {
+          delete nextUserCounts[cleanUser];
+        }
+        wasMergedAdditive = true;
+      } else {
+        const targetVal = Math.max(0, Math.round(Number(params.inputValue) || 0));
+        const baseQty = Math.max(0, Math.round(Number(params.expectedBaseQty ?? serverQty) || 0));
+        const isDifferentServerUser =
+          serverQty > 0 && Boolean(serverLastUser) && serverLastUser !== cleanUser;
+
+        if (isDifferentServerUser && baseQty === 0) {
+          // Different user started from 0 (or concurrently before sync): add instead of replacing!
+          nextQty = serverQty + targetVal;
+          const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + targetVal);
+          if (nextUserVal > 0) {
+            nextUserCounts[cleanUser] = nextUserVal;
+          }
+          wasMergedAdditive = true;
+        } else if (isDifferentServerUser && serverQty !== baseQty) {
+          // Another user saved concurrently while active user was adjusting from baseQty
+          const diff = targetVal - baseQty;
+          nextQty = Math.max(0, serverQty + diff);
+          const appliedDelta = nextQty - serverQty;
+          const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
+          if (nextUserVal > 0) {
+            nextUserCounts[cleanUser] = nextUserVal;
+          } else {
+            delete nextUserCounts[cleanUser];
+          }
+          wasMergedAdditive = true;
+        } else {
+          nextQty = targetVal;
+          const appliedDelta = nextQty - serverQty;
+          if (nextQty === 0) {
+            nextUserCounts = {};
+          } else if (
+            Object.keys(prevUserCounts).length === 0 ||
+            (Object.keys(prevUserCounts).length === 1 && prevUserCounts[cleanUser] !== undefined)
+          ) {
+            nextUserCounts = { [cleanUser]: nextQty };
+          } else {
+            const nextUserVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + appliedDelta);
+            if (nextUserVal > 0) {
+              nextUserCounts[cleanUser] = nextUserVal;
+            } else {
+              delete nextUserCounts[cleanUser];
+            }
+          }
+        }
+      }
+
+      const resolvedIsiPerDus =
+        params.isiPerDus !== undefined && Number(params.isiPerDus) > 0
+          ? Math.max(1, Math.round(Number(params.isiPerDus)))
+          : baseData.isiPerDus;
+
+      const resolvedIsiPerPack =
+        params.isiPerPack !== undefined && Number(params.isiPerPack) > 0
+          ? Math.max(1, Math.round(Number(params.isiPerPack)))
+          : baseData.isiPerPack;
+
+      const now = new Date().toISOString();
+      const updatedItem: InventoryItem = {
+        ...baseData,
+        ...(resolvedIsiPerDus !== undefined ? { isiPerDus: resolvedIsiPerDus } : {}),
+        ...(resolvedIsiPerPack !== undefined ? { isiPerPack: resolvedIsiPerPack } : {}),
+        quantity: nextQty,
+        lastUpdatedBy: cleanUser,
+        userCounts: nextUserCounts,
+        updatedAt: now,
+        keterangan: params.notes !== undefined && params.notes !== '' ? params.notes : (baseData.keterangan || ''),
+      };
+
+      const sanitized = buildSanitizedItemPayload(updatedItem);
+      tx.set(itemRef, sanitized);
+
+      return {
+        previousQty: serverQty,
+        newQty: nextQty,
+        delta: nextQty - serverQty,
+        updatedItem: sanitized as InventoryItem,
+        wasMergedAdditive,
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

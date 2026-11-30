@@ -17,6 +17,7 @@
         "hargaModal": { "type": "number", "description": "Harga modal pokok barang dalam Rupiah" },
         "keterangan": { "type": "string", "description": "Catatan lokasi rak / kondisi" },
         "lastUpdatedBy": { "type": "string", "description": "Nama petugas yang terakhir memperbarui" },
+        "userCounts": { "type": "object", "description": "Rincian jumlah stok fisik yang diinput per masing-masing petugas" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu pembaruan ISO 8601" }
       },
       "required": ["sku", "namaBarang", "quantity", "hargaModal"]
