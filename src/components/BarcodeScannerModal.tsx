@@ -99,6 +99,29 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [viewportHeight, setViewportHeight] = useState<number>(() => {
+    if (typeof window === 'undefined') return 800;
+    return window.visualViewport?.height ?? window.innerHeight;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setViewportHeight(window.visualViewport?.height ?? window.innerHeight);
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  const isCompactViewport = viewportHeight < 780;
+  const isUltraCompactViewport = viewportHeight < 650;
+
   const isStartingRef = useRef(false);
   const scanSessionIdRef = useRef(0);
   const isOpenRef = useRef(isOpen);
@@ -855,15 +878,25 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const cameraHeightClass = activeItem
+    ? isUltraCompactViewport
+      ? 'h-[120px]'
+      : isCompactViewport
+      ? 'h-[150px]'
+      : 'h-[185px] sm:h-[210px]'
+    : isUltraCompactViewport
+    ? 'h-[190px]'
+    : 'h-[235px] sm:h-[275px]';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xs"
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div
         ref={modalContainerRef}
         tabIndex={-1}
-        className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] outline-none"
+        className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col max-h-[calc(100dvh-16px)] sm:max-h-[calc(100dvh-28px)] outline-none"
       >
         {/* Hidden File Input for Image/Gallery QR scanning */}
         <input
@@ -875,7 +908,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         />
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0">
+        <div
+          className={`flex items-center justify-between px-3.5 sm:px-5 ${
+            isCompactViewport ? 'py-2' : 'py-3'
+          } border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0`}
+        >
           <div className="flex items-center gap-2.5">
             <div className="p-1.5 bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 rounded-lg">
               <Camera className="w-5 h-5" />
@@ -915,7 +952,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         <div
           ref={viewportRef}
           onClick={handleTapToFocus}
-          className="relative bg-black flex flex-col items-center justify-center h-[260px] sm:h-[290px] overflow-hidden shrink-0 cursor-crosshair"
+          className={`relative bg-black flex flex-col items-center justify-center ${cameraHeightClass} transition-[height] duration-200 overflow-hidden shrink-0 cursor-crosshair`}
         >
           <div id={containerId} className="w-full h-full" />
 
@@ -1211,13 +1248,22 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
           {/* Active Inline Calculator View for Scanned Item */}
           {activeItem && (
-            <div className="p-4 bg-blue-50/90 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-800 space-y-3">
+            <div
+              className={`${
+                isUltraCompactViewport ? 'p-2.5 space-y-2' : isCompactViewport ? 'p-3 space-y-2' : 'p-4 space-y-3'
+              } bg-blue-50/90 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-800`}
+            >
               <div className="flex items-start justify-between gap-2">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[10px] font-mono font-bold bg-blue-200 dark:bg-blue-900 text-blue-900 dark:text-blue-200 px-1.5 py-0.5 rounded">
                       {activeItem.sku}
                     </span>
+                    {activeItem.barcode && (
+                      <span className="text-[10px] font-mono font-semibold bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded">
+                        {activeItem.barcode}
+                      </span>
+                    )}
                     <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded">
                       {activeItem.kategori}
                     </span>
@@ -1232,10 +1278,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white mt-1">
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 leading-snug">
                     {activeItem.namaBarang}
                   </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                     Stok Sekarang (Fisik):{' '}
                     <strong className="font-mono text-slate-900 dark:text-white">{activeItem.quantity} pcs</strong> ·
                     Sistem:{' '}
@@ -1261,7 +1307,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               </div>
 
               {/* Calculator Inputs: Dus + RTG/Pack + Satuan */}
-              <div className="bg-white dark:bg-slate-800/90 p-3 rounded-lg border border-blue-200 dark:border-blue-900 shadow-xs space-y-2.5">
+              <div
+                className={`bg-white dark:bg-slate-800/90 ${
+                  isCompactViewport ? 'p-2 space-y-1.5' : 'p-3 space-y-2.5'
+                } rounded-lg border border-blue-200 dark:border-blue-900 shadow-xs`}
+              >
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
                   <span className="flex items-center gap-1">
                     <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -1472,7 +1522,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                         )}
                       </div>
                       <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                        SKU: <span className="font-mono">{lastScannedItem.sku}</span> · Qty:{' '}
+                        SKU: <span className="font-mono">{lastScannedItem.sku}</span>
+                        {lastScannedItem.barcode ? ` · ${lastScannedItem.barcode}` : ''} · Qty:{' '}
                         <span className="font-mono font-bold text-emerald-950 dark:text-emerald-100">
                           {lastScannedItem.quantity} pcs
                         </span>

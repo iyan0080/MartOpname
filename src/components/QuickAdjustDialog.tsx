@@ -87,9 +87,9 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
           }
         }}
       >
-        <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[calc(100dvh-16px)]">
           {/* Header */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0">
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">Hitung Stok Opname</h3>
@@ -109,7 +109,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
           </div>
 
           {/* Item Info */}
-          <div className="p-5 space-y-4">
+          <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto min-h-0 flex-1">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
               <span className="text-xs font-mono font-bold text-blue-700 dark:text-blue-400">{item.sku}</span>
               <h4 className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">{item.namaBarang}</h4>

@@ -6,6 +6,7 @@ import {
   Layers,
   Search,
   Plus,
+  Barcode,
 } from 'lucide-react';
 import { InventoryItem } from '../types/inventory.ts';
 
@@ -56,6 +57,35 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
   const [gridExtra, setGridExtra] = useState<number | ''>(0);
 
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Track live viewport size (including mobile visualViewport) to keep whole calculator visible on screen
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => {
+    if (typeof window === 'undefined') return { width: 1024, height: 800 };
+    return {
+      width: window.visualViewport?.width ?? window.innerWidth,
+      height: window.visualViewport?.height ?? window.innerHeight,
+    };
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateSize = () => {
+      setViewportSize({
+        width: window.visualViewport?.width ?? window.innerWidth,
+        height: window.visualViewport?.height ?? window.innerHeight,
+      });
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    window.visualViewport?.addEventListener('resize', updateSize);
+    return () => {
+      window.removeEventListener('resize', updateSize);
+      window.visualViewport?.removeEventListener('resize', updateSize);
+    };
+  }, []);
+
+  const isCompactHeight = viewportSize.height < 780;
+  const isUltraCompactHeight = viewportSize.height < 640;
 
   // Target item selection if launched as standalone
   const [selectedItemId, setSelectedItemId] = useState<string>('');
@@ -324,19 +354,25 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     }
   };
 
+  const keypadBtnClass = isUltraCompactHeight
+    ? 'py-1.5 text-xs rounded-md'
+    : isCompactHeight
+    ? 'py-2 text-xs sm:text-sm rounded-lg'
+    : 'py-2.5 text-sm rounded-lg';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-xs"
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div
         ref={modalContainerRef}
         tabIndex={-1}
         onKeyDown={handleModalKeyDown}
-        className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] outline-none"
+        className="relative w-full max-w-lg sm:max-w-xl bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[calc(100dvh-16px)] sm:max-h-[calc(100dvh-32px)] outline-none"
       >
         {selectionError && (
-          <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between">
+          <div className="px-3.5 py-1.5 bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between shrink-0">
             <span>{selectionError}</span>
             <button
               type="button"
@@ -348,9 +384,55 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
           </div>
         )}
 
-        {/* Standalone Item Picker (only shown when no item is preselected) */}
-        {!selectedItemObj && (
-          <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
+        {/* Scanned / Selected Item Name Banner */}
+        {selectedItemObj ? (
+          <div
+            className={`px-3.5 sm:px-4 ${
+              isUltraCompactHeight ? 'py-1.5' : 'py-2.5'
+            } bg-blue-50/90 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-900/70 shrink-0 flex items-center justify-between gap-2.5`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white font-mono text-[10px] font-bold shrink-0">
+                  {selectedItemObj.sku}
+                </span>
+                {selectedItemObj.barcode && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-mono text-[10px] font-semibold shrink-0">
+                    <Barcode className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400" />
+                    {selectedItemObj.barcode}
+                  </span>
+                )}
+                <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                  Fisik: <strong>{selectedItemObj.quantity}</strong> · Sistem:{' '}
+                  <strong>{selectedItemObj.quantitySystem}</strong> {selectedItemObj.satuan || 'pcs'}
+                </span>
+              </div>
+              <h3
+                className={`font-bold text-slate-900 dark:text-white leading-snug mt-0.5 line-clamp-2 ${
+                  isUltraCompactHeight ? 'text-xs' : 'text-xs sm:text-sm'
+                }`}
+                title={selectedItemObj.namaBarang}
+              >
+                {selectedItemObj.namaBarang}
+              </h3>
+            </div>
+
+            {!targetItem && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId('');
+                  setItemSearch('');
+                }}
+                className="px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-slate-700 border border-blue-200 dark:border-slate-700 rounded-md shrink-0"
+              >
+                Ganti
+              </button>
+            )}
+          </div>
+        ) : (
+          /* Standalone Item Picker (only shown when no item is preselected) */
+          <div className="px-3.5 sm:px-4 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 shrink-0">
             <div className="flex items-center gap-2">
               <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <input
@@ -362,7 +444,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               />
             </div>
             {itemSearch && (
-              <div className="mt-2 max-h-28 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800">
+              <div className="mt-1.5 max-h-28 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800">
                 {filteredPickItems.slice(0, 5).map((item) => (
                   <button
                     key={item.id}
@@ -405,12 +487,14 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
         )}
 
         {/* Mode Selector & Compact Close Button */}
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 bg-white dark:bg-slate-900 shrink-0">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 bg-white dark:bg-slate-900 shrink-0">
           <div className="flex items-center flex-1 overflow-x-auto">
             <button
               type="button"
               onClick={() => setCalcMode('standard')}
-              className={`py-2.5 px-3 text-xs font-semibold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`${
+                isUltraCompactHeight ? 'py-1.5' : isCompactHeight ? 'py-2' : 'py-2.5'
+              } px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 calcMode === 'standard'
                   ? 'border-blue-600 text-blue-700 dark:text-blue-400'
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -421,7 +505,9 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
             <button
               type="button"
               onClick={() => setCalcMode('grid')}
-              className={`py-2.5 px-3 text-xs font-semibold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`${
+                isUltraCompactHeight ? 'py-1.5' : isCompactHeight ? 'py-2' : 'py-2.5'
+              } px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 calcMode === 'grid'
                   ? 'border-blue-600 text-blue-700 dark:text-blue-400'
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -441,191 +527,214 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+        <div
+          className={`min-h-0 overflow-y-auto flex-1 ${
+            isUltraCompactHeight
+              ? 'p-2.5 space-y-2'
+              : isCompactHeight
+              ? 'p-3 sm:p-4 space-y-2.5'
+              : 'p-4 sm:p-5 space-y-3.5'
+          }`}
+        >
           {/* Main Calculation Screen Display */}
-          <div className="bg-slate-900 rounded-xl p-4 text-white font-mono shadow-inner border border-slate-800">
-            <div className="text-right text-xs text-slate-400 min-h-[20px] overflow-x-auto whitespace-nowrap">
+          <div
+            className={`bg-slate-900 rounded-xl ${
+              isUltraCompactHeight ? 'px-3 py-1.5' : isCompactHeight ? 'px-3.5 py-2' : 'p-3.5'
+            } text-white font-mono shadow-inner border border-slate-800`}
+          >
+            <div className="text-right text-[11px] sm:text-xs text-slate-400 min-h-[16px] overflow-x-auto whitespace-nowrap">
               {displayExp || '0'}
             </div>
-            <div className="text-right text-3xl font-bold tracking-tight text-emerald-400 mt-1 flex items-baseline justify-end gap-2">
+            <div
+              className={`text-right ${
+                isUltraCompactHeight ? 'text-xl' : isCompactHeight ? 'text-2xl' : 'text-3xl'
+              } font-bold tracking-tight text-emerald-400 mt-0.5 flex items-baseline justify-end gap-1.5`}
+            >
               <span>{calcResult}</span>
-              <span className="text-sm font-sans font-normal text-slate-400">pcs</span>
+              <span className="text-xs sm:text-sm font-sans font-normal text-slate-400">pcs</span>
             </div>
           </div>
 
           {calcMode === 'standard' ? (
-            <div className="space-y-3.5">
-              {/* Pengisian Isi Per Dus (Replaces Preset Kemasan Mart Cepat) */}
-              <form
-                onSubmit={handleAddBoxInput}
-                className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    Pengisian Isi Per Dus
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {selectedItemObj?.isiPerDus && selectedItemObj.isiPerDus > 0 && (
-                      <span className="text-[10px] font-mono font-semibold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-950/70 px-1.5 py-0.5 rounded">
-                        Tersimpan: {selectedItemObj.isiPerDus}/dus
-                      </span>
-                    )}
-                    {boxSubtotal > 0 && (
-                      <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                        = {boxSubtotal} pcs
-                      </span>
-                    )}
+            <div className={isUltraCompactHeight ? 'space-y-2' : isCompactHeight ? 'space-y-2.5' : 'space-y-3'}>
+              {/* Dus & RTG/Pack side-by-side on >=640px screens so full calculator fits vertically */}
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${isUltraCompactHeight ? 'gap-1.5' : 'gap-2'}`}>
+                {/* Pengisian Isi Per Dus */}
+                <form
+                  onSubmit={handleAddBoxInput}
+                  className={`${
+                    isCompactHeight ? 'p-2 space-y-1.5' : 'p-2.5 space-y-2'
+                  } bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[10px] sm:text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1 truncate">
+                      <Package className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="truncate">Isi Per Dus</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {selectedItemObj?.isiPerDus && selectedItemObj.isiPerDus > 0 && (
+                        <span className="text-[10px] font-mono font-semibold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-950/70 px-1.5 py-0.5 rounded">
+                          {selectedItemObj.isiPerDus}/dus
+                        </span>
+                      )}
+                      {boxSubtotal > 0 && (
+                        <span className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          ={boxSubtotal}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-12 gap-2 items-end">
-                  <div className="col-span-4">
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                      Jumlah Dus
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={boxCount}
-                      onChange={(e) =>
-                        setBoxCount(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))
-                      }
-                      placeholder="1"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="col-span-4">
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                      Isi Per Dus
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={itemsPerBox}
-                      onChange={(e) => {
-                        const val = e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 1);
-                        setItemsPerBox(val);
-                        if (typeof val === 'number' && val > 0) {
-                          setSavedIsiPerDus(val);
+                  <div className="grid grid-cols-12 gap-1.5 items-end">
+                    <div className="col-span-4">
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">
+                        Jml Dus
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={boxCount}
+                        onChange={(e) =>
+                          setBoxCount(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))
                         }
-                      }}
-                      placeholder="Misal: 24"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
+                        placeholder="1"
+                        className="w-full px-1.5 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                      />
+                    </div>
+                    <div className="col-span-4">
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">
+                        Isi/Dus
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={itemsPerBox}
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 1);
+                          setItemsPerBox(val);
+                          if (typeof val === 'number' && val > 0) {
+                            setSavedIsiPerDus(val);
+                          }
+                        }}
+                        placeholder="24"
+                        className="w-full px-1.5 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                      />
+                    </div>
+                    <div className="col-span-4">
+                      <button
+                        type="submit"
+                        disabled={boxSubtotal <= 0}
+                        className="w-full py-1 px-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shadow-2xs"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Tambah</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="col-span-4">
-                    <button
-                      type="submit"
-                      disabled={boxSubtotal <= 0}
-                      className="w-full py-1.5 px-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shadow-2xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                  </div>
-                </div>
-              </form>
+                </form>
 
-              {/* Pengisian Isi Per RTG / Pack */}
-              <form
-                onSubmit={handleAddPackInput}
-                className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Pengisian Isi Per RTG / Pack
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {selectedItemObj?.isiPerPack && selectedItemObj.isiPerPack > 0 && (
-                      <span className="text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded">
-                        Tersimpan: {selectedItemObj.isiPerPack}/rtg
-                      </span>
-                    )}
-                    {packSubtotal > 0 && (
-                      <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                        = {packSubtotal} pcs
-                      </span>
-                    )}
+                {/* Pengisian Isi Per RTG / Pack */}
+                <form
+                  onSubmit={handleAddPackInput}
+                  className={`${
+                    isCompactHeight ? 'p-2 space-y-1.5' : 'p-2.5 space-y-2'
+                  } bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[10px] sm:text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1 truncate">
+                      <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="truncate">Isi Per RTG / Pack</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {selectedItemObj?.isiPerPack && selectedItemObj.isiPerPack > 0 && (
+                        <span className="text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded">
+                          {selectedItemObj.isiPerPack}/rtg
+                        </span>
+                      )}
+                      {packSubtotal > 0 && (
+                        <span className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          ={packSubtotal}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-12 gap-2 items-end">
-                  <div className="col-span-4">
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                      Jumlah RTG/Pack
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={packCount}
-                      onChange={(e) =>
-                        setPackCount(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))
-                      }
-                      placeholder="1"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div className="col-span-4">
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                      Isi Per RTG/Pack
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={itemsPerPack}
-                      onChange={(e) => {
-                        const val = e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 1);
-                        setItemsPerPack(val);
-                        if (typeof val === 'number' && val > 0) {
-                          setSavedIsiPerPack(val);
+                  <div className="grid grid-cols-12 gap-1.5 items-end">
+                    <div className="col-span-4">
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">
+                        Jml RTG
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={packCount}
+                        onChange={(e) =>
+                          setPackCount(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0))
                         }
-                      }}
-                      placeholder="Misal: 10"
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                    />
+                        placeholder="1"
+                        className="w-full px-1.5 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                      />
+                    </div>
+                    <div className="col-span-4">
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5 truncate">
+                        Isi/RTG
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={itemsPerPack}
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 1);
+                          setItemsPerPack(val);
+                          if (typeof val === 'number' && val > 0) {
+                            setSavedIsiPerPack(val);
+                          }
+                        }}
+                        placeholder="10"
+                        className="w-full px-1.5 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold text-center focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                      />
+                    </div>
+                    <div className="col-span-4">
+                      <button
+                        type="submit"
+                        disabled={packSubtotal <= 0}
+                        className="w-full py-1 px-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shadow-2xs"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Tambah</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="col-span-4">
-                    <button
-                      type="submit"
-                      disabled={packSubtotal <= 0}
-                      className="w-full py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shadow-2xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                  </div>
-                </div>
-              </form>
+                </form>
+              </div>
 
               {/* Calculator Keypad */}
-              <div className="grid grid-cols-4 gap-2 font-mono text-sm">
+              <div className={`grid grid-cols-4 ${isUltraCompactHeight ? 'gap-1' : 'gap-1.5 sm:gap-2'} font-mono`}>
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="py-2.5 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 rounded-lg font-bold transition-colors"
+                  className={`${keypadBtnClass} bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 font-bold transition-colors`}
                 >
                   C
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('(')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg font-semibold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold transition-colors`}
                 >
                   (
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick(')')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg font-semibold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold transition-colors`}
                 >
                   )
                 </button>
                 <button
                   type="button"
                   onClick={handleBackspace}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg font-semibold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold transition-colors`}
                 >
                   ⌫
                 </button>
@@ -633,28 +742,28 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                 <button
                   type="button"
                   onClick={() => handleNumClick('7')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   7
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('8')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   8
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('9')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   9
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOperatorClick('÷')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 rounded-lg font-bold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 font-bold transition-colors`}
                 >
                   ÷
                 </button>
@@ -662,28 +771,28 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                 <button
                   type="button"
                   onClick={() => handleNumClick('4')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   4
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('5')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   5
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('6')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   6
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOperatorClick('×')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 rounded-lg font-bold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 font-bold transition-colors`}
                 >
                   ×
                 </button>
@@ -691,28 +800,28 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                 <button
                   type="button"
                   onClick={() => handleNumClick('1')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   1
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('2')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   2
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('3')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   3
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOperatorClick('-')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 rounded-lg font-bold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 font-bold transition-colors`}
                 >
                   -
                 </button>
@@ -720,28 +829,28 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                 <button
                   type="button"
                   onClick={() => handleNumClick('0')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   0
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('00')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   00
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNumClick('.')}
-                  className="py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-bold shadow-2xs transition-colors"
+                  className={`${keypadBtnClass} bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold shadow-2xs transition-colors`}
                 >
                   .
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOperatorClick('+')}
-                  className="py-2.5 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 rounded-lg font-bold transition-colors"
+                  className={`${keypadBtnClass} bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-400 font-bold transition-colors`}
                 >
                   +
                 </button>
@@ -820,16 +929,20 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+        <div
+          className={`${
+            isUltraCompactHeight ? 'px-3.5 py-2' : isCompactHeight ? 'px-4 py-2.5' : 'px-5 py-3.5'
+          } bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5 shrink-0`}
+        >
+          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono shrink-0">
             Hasil: <strong className="text-slate-900 dark:text-white text-sm">{calcResult} pcs</strong>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors"
+              className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors shrink-0"
             >
               Batal
             </button>
@@ -838,16 +951,18 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               type="button"
               disabled={isApplying}
               onClick={handleApply}
-              className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors"
+              className="px-3.5 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors truncate"
             >
-              <Check className="w-4 h-4" />
-              {isApplying
-                ? 'Menerapkan...'
-                : onSelectResult
-                ? `Pilih ${calcResult} pcs`
-                : selectedItemObj
-                ? `Terapkan ${calcResult} pcs ke ${selectedItemObj.sku}`
-                : `Gunakan Hasil (${calcResult} pcs)`}
+              <Check className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {isApplying
+                  ? 'Menerapkan...'
+                  : onSelectResult
+                  ? `Pilih ${calcResult} pcs`
+                  : selectedItemObj
+                  ? `Terapkan ${calcResult} pcs (${selectedItemObj.sku})`
+                  : `Gunakan Hasil (${calcResult} pcs)`}
+              </span>
             </button>
           </div>
         </div>
