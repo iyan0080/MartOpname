@@ -203,6 +203,7 @@ export interface QuantityTransactionParams {
   notes?: string;
   isiPerDus?: number;
   isiPerPack?: number;
+  metadataUpdates?: Partial<InventoryItem>;
   fallbackItem?: InventoryItem;
 }
 
@@ -324,15 +325,22 @@ export async function saveQuantityUpdateToFirestore(
           : baseData.isiPerPack;
 
       const now = new Date().toISOString();
+      const meta = params.metadataUpdates || {};
       const updatedItem: InventoryItem = {
         ...baseData,
+        ...meta,
         ...(resolvedIsiPerDus !== undefined ? { isiPerDus: resolvedIsiPerDus } : {}),
         ...(resolvedIsiPerPack !== undefined ? { isiPerPack: resolvedIsiPerPack } : {}),
         quantity: nextQty,
         lastUpdatedBy: cleanUser,
         userCounts: nextUserCounts,
         updatedAt: now,
-        keterangan: params.notes !== undefined && params.notes !== '' ? params.notes : (baseData.keterangan || ''),
+        keterangan:
+          params.notes !== undefined && params.notes !== ''
+            ? params.notes
+            : meta.keterangan !== undefined
+            ? meta.keterangan
+            : baseData.keterangan || '',
       };
 
       const sanitized = buildSanitizedItemPayload(updatedItem);

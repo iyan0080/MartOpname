@@ -15,12 +15,15 @@ interface QuantityCalculatorModalProps {
   onClose: () => void;
   targetItem?: InventoryItem | null;
   items?: InventoryItem[];
+  activeUser?: string;
+  disableAdditiveInit?: boolean;
   onApplyQuantity: (
     itemId: string,
     quantity: number,
     notes?: string,
     isiPerDus?: number,
-    isiPerPack?: number
+    isiPerPack?: number,
+    quantityMode?: 'add' | 'set'
   ) => Promise<boolean>;
   onSelectResult?: (quantity: number, isiPerDus?: number, isiPerPack?: number) => void;
 }
@@ -30,6 +33,8 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
   onClose,
   targetItem = null,
   items = [],
+  activeUser = 'Petugas',
+  disableAdditiveInit = false,
   onApplyQuantity,
   onSelectResult,
 }) => {
@@ -104,11 +109,23 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     return () => window.clearTimeout(timer);
   }, [isOpen]);
 
+  const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
+  const isItemAdditiveForUser = (item: InventoryItem | null | undefined): boolean =>
+    Boolean(
+      !onSelectResult &&
+        !disableAdditiveInit &&
+        item &&
+        (item.quantity || 0) > 0 &&
+        item.lastUpdatedBy &&
+        item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
+    );
+
   useEffect(() => {
     if (targetItem) {
       setSelectedItemId(targetItem.id);
-      setDisplayExp(String(targetItem.quantity || '0'));
-      setCalcResult(targetItem.quantity || 0);
+      const additiveInit = isItemAdditiveForUser(targetItem);
+      setDisplayExp(additiveInit ? '0' : String(targetItem.quantity || '0'));
+      setCalcResult(additiveInit ? 0 : targetItem.quantity || 0);
       if (targetItem.isiPerDus && targetItem.isiPerDus > 0) {
         const cleanIsi = Math.max(1, Math.round(targetItem.isiPerDus));
         setItemsPerBox(cleanIsi);
@@ -138,7 +155,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     setPackCount(1);
     setCalcMode('standard');
     setSelectionError(null);
-  }, [targetItem, isOpen]);
+  }, [targetItem, isOpen, cleanActiveUser, disableAdditiveInit]);
 
   // Evaluate mathematical expression safely
   const evaluateExpression = (expr: string): number => {
@@ -287,13 +304,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     }
     setSelectionError(null);
 
+    const currentItem = targetItem || items.find((i) => i.id === currentTargetId);
+    const quantityMode: 'add' | 'set' = isItemAdditiveForUser(currentItem) ? 'add' : 'set';
+
     setIsApplying(true);
     const success = await onApplyQuantity(
       currentTargetId,
       calcResult,
       `Dihitung via kalkulator: ${displayExp} = ${calcResult} pcs`,
       resolvedIsi,
-      resolvedIsiPack
+      resolvedIsiPack,
+      quantityMode
     );
     setIsApplying(false);
 
@@ -303,6 +324,10 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
   };
 
   const selectedItemObj = targetItem || items.find((i) => i.id === selectedItemId);
+  const isAdditiveMode = isItemAdditiveForUser(selectedItemObj);
+  const projectedTotal = isAdditiveMode
+    ? (selectedItemObj?.quantity || 0) + calcResult
+    : calcResult;
 
   // Filter items for standalone selection
   const filteredPickItems = items.filter((item) => {
@@ -403,9 +428,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   </span>
                 )}
                 <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300">
-                  Fisik: <strong>{selectedItemObj.quantity}</strong> · Sistem:{' '}
-                  <strong>{selectedItemObj.quantitySystem}</strong> {selectedItemObj.satuan || 'pcs'}
+                  Fisik: <strong>{selectedItemObj.quantity}</strong>
+                  {selectedItemObj.lastUpdatedBy && selectedItemObj.quantity > 0
+                    ? ` (${selectedItemObj.lastUpdatedBy})`
+                    : ''}{' '}
+                  · Sistem: <strong>{selectedItemObj.quantitySystem}</strong> {selectedItemObj.satuan || 'pcs'}
                 </span>
+                {isAdditiveMode && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                    + Tambah Stok ({cleanActiveUser})
+                  </span>
+                )}
               </div>
               <h3
                 className={`font-bold text-slate-900 dark:text-white leading-snug mt-0.5 line-clamp-2 ${
@@ -415,6 +448,12 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               >
                 {selectedItemObj.namaBarang}
               </h3>
+              {isAdditiveMode && (
+                <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium mt-0.5">
+                  Input Anda ditambahkan ke stok {selectedItemObj.lastUpdatedBy} ({selectedItemObj.quantity} pcs) → Total:{' '}
+                  <strong className="font-mono">{projectedTotal} pcs</strong>
+                </p>
+              )}
             </div>
 
             {!targetItem && (
@@ -451,8 +490,9 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                     type="button"
                     onClick={() => {
                       setSelectedItemId(item.id);
-                      setDisplayExp(String(item.quantity || '0'));
-                      setCalcResult(item.quantity || 0);
+                      const additiveInit = isItemAdditiveForUser(item);
+                      setDisplayExp(additiveInit ? '0' : String(item.quantity || '0'));
+                      setCalcResult(additiveInit ? 0 : item.quantity || 0);
                       if (item.isiPerDus && item.isiPerDus > 0) {
                         const cleanIsi = Math.max(1, Math.round(item.isiPerDus));
                         setItemsPerBox(cleanIsi);
@@ -935,7 +975,16 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
           } bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5 shrink-0`}
         >
           <div className="text-xs text-slate-500 dark:text-slate-400 font-mono shrink-0">
-            Hasil: <strong className="text-slate-900 dark:text-white text-sm">{calcResult} pcs</strong>
+            {isAdditiveMode && selectedItemObj ? (
+              <span>
+                Total: {selectedItemObj.quantity}+{calcResult} ={' '}
+                <strong className="text-emerald-600 dark:text-emerald-400 text-sm">{projectedTotal} pcs</strong>
+              </span>
+            ) : (
+              <span>
+                Hasil: <strong className="text-slate-900 dark:text-white text-sm">{calcResult} pcs</strong>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -951,7 +1000,9 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               type="button"
               disabled={isApplying}
               onClick={handleApply}
-              className="px-3.5 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors truncate"
+              className={`px-3.5 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors truncate ${
+                isAdditiveMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+              }`}
             >
               <Check className="w-4 h-4 shrink-0" />
               <span className="truncate">
@@ -959,6 +1010,8 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   ? 'Menerapkan...'
                   : onSelectResult
                   ? `Pilih ${calcResult} pcs`
+                  : isAdditiveMode && selectedItemObj
+                  ? `Tambah +${calcResult} → ${projectedTotal} pcs`
                   : selectedItemObj
                   ? `Terapkan ${calcResult} pcs (${selectedItemObj.sku})`
                   : `Gunakan Hasil (${calcResult} pcs)`}

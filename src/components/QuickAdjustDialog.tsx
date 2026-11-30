@@ -14,7 +14,8 @@ interface QuickAdjustDialogProps {
     newQuantity: number,
     notes?: string,
     isiPerDus?: number,
-    isiPerPack?: number
+    isiPerPack?: number,
+    quantityMode?: 'add' | 'set'
   ) => Promise<boolean>;
 }
 
@@ -34,14 +35,26 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
 
+  const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
+  const isDifferentUserWithStock = Boolean(
+    item &&
+      (item.quantity || 0) > 0 &&
+      item.lastUpdatedBy &&
+      item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
+  );
+
   useEffect(() => {
     if (item) {
-      setQty(item.quantity);
+      const diffUser =
+        (item.quantity || 0) > 0 &&
+        Boolean(item.lastUpdatedBy) &&
+        item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser;
+      setQty(diffUser ? 0 : item.quantity);
       setNotes(item.keterangan || '');
       setIsiPerDus(item.isiPerDus && item.isiPerDus > 0 ? item.isiPerDus : undefined);
       setIsiPerPack(item.isiPerPack && item.isiPerPack > 0 ? item.isiPerPack : undefined);
     }
-  }, [item, isOpen]);
+  }, [item, isOpen, cleanActiveUser]);
 
   useEffect(() => {
     if (!isOpen || isCalcModalOpen) return;
@@ -58,14 +71,22 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   if (!isOpen || !item) return null;
 
   const currentSysQty = item.quantitySystem || 0;
-  const selisih = qty - currentSysQty;
+  const finalQty = isDifferentUserWithStock ? (item.quantity || 0) + qty : qty;
+  const selisih = finalQty - currentSysQty;
   const modalPerUnit = item.hargaModal || 0;
-  const totalModalBarang = qty * modalPerUnit;
+  const totalModalBarang = finalQty * modalPerUnit;
   const selisihModal = selisih * modalPerUnit;
 
   const handleApply = async () => {
     setIsSubmitting(true);
-    const success = await onSaveAdjust(item.id, qty, notes, isiPerDus, isiPerPack);
+    const success = await onSaveAdjust(
+      item.id,
+      qty,
+      notes,
+      isiPerDus,
+      isiPerPack,
+      isDifferentUserWithStock ? 'add' : 'set'
+    );
     setIsSubmitting(false);
     if (success) {
       onClose();
@@ -122,9 +143,26 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
             {/* Quick Counter Buttons + Calculator Trigger */}
             <div>
+              {isDifferentUserWithStock && (
+                <div className="mb-3 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">+ Mode Tambah Stok ({cleanActiveUser})</span>
+                    <span className="font-mono font-bold">
+                      Stok {item.lastUpdatedBy}: {item.quantity} pcs
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                    Jumlah yang Anda masukkan akan <strong>ditambahkan</strong> ke stok sebelumnya ({item.quantity} + {qty} ={' '}
+                    <strong className="font-mono">{finalQty} pcs</strong>).
+                  </p>
+                </div>
+              )}
+
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Stok Fisik Terhitung Saat Ini:
+                  {isDifferentUserWithStock
+                    ? `Tambahan Stok Fisik oleh ${cleanActiveUser}:`
+                    : 'Stok Fisik Terhitung Saat Ini:'}
                 </label>
                 <button
                   type="button"
@@ -180,18 +218,44 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 >
                   +10
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setQty(item.quantitySystem)}
-                  className="px-2.5 py-1 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-md"
-                >
-                  Samakan Sistem ({item.quantitySystem})
-                </button>
+                {isDifferentUserWithStock ? (
+                  <button
+                    type="button"
+                    onClick={() => setQty(0)}
+                    className="px-2.5 py-1 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-md"
+                  >
+                    Reset Tambahan (0)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setQty(item.quantitySystem)}
+                    className="px-2.5 py-1 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-md"
+                  >
+                    Samakan Sistem ({item.quantitySystem})
+                  </button>
+                )}
               </div>
             </div>
 
             {/* Modal & Discrepancy Card */}
             <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
+              {isDifferentUserWithStock && (
+                <>
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                    <span>Stok Sebelumnya ({item.lastUpdatedBy}):</span>
+                    <span className="font-mono font-semibold">{item.quantity} pcs</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                    <span>Tambahan ({cleanActiveUser}):</span>
+                    <span className="font-mono font-bold">+{qty} pcs</span>
+                  </div>
+                  <div className="flex justify-between text-slate-900 dark:text-white font-bold pb-1 border-b border-slate-200 dark:border-slate-700">
+                    <span>Total Akhir Fisik:</span>
+                    <span className="font-mono text-blue-600 dark:text-blue-400">{finalQty} pcs</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between text-slate-600 dark:text-slate-400">
                 <span>Stok Sistem / Buku:</span>
                 <span className="font-mono font-semibold">{item.quantitySystem} pcs</span>
@@ -249,10 +313,16 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleApply}
-                className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors"
+                className={`px-5 py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors ${
+                  isDifferentUserWithStock ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+                }`}
               >
                 <Check className="w-4 h-4" />
-                {isSubmitting ? 'Menyimpan ke Cloud...' : 'Simpan ke Cloud'}
+                {isSubmitting
+                  ? 'Menyimpan ke Cloud...'
+                  : isDifferentUserWithStock
+                  ? `Tambah & Simpan (+${qty} → ${finalQty} pcs)`
+                  : 'Simpan ke Cloud'}
               </button>
             </div>
           </div>
@@ -263,8 +333,11 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
       <QuantityCalculatorModal
         isOpen={isCalcModalOpen}
         onClose={() => setIsCalcModalOpen(false)}
+        activeUser={activeUser}
+        disableAdditiveInit={true}
         targetItem={{
           ...item,
+          quantity: qty,
           ...(isiPerDus && isiPerDus > 0 ? { isiPerDus } : {}),
           ...(isiPerPack && isiPerPack > 0 ? { isiPerPack } : {}),
         }}

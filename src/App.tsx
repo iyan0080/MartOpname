@@ -27,6 +27,7 @@ import {
   saveFinanceRecordToFirestore,
   DEFAULT_FINANCE_RECORD,
   saveItemToFirestore,
+  saveQuantityUpdateToFirestore,
   deleteItemFromFirestore,
   clearAllItemsFromFirestore,
   saveLogToFirestore,
@@ -667,7 +668,7 @@ export default function App() {
     const trimmed = code.trim();
     if (!trimmed) return;
 
-    const matchingItems = findItemsByScan(items, trimmed);
+    const matchingItems = findItemsByScan(itemsRef.current, trimmed);
     const item = matchingItems[0];
 
     if (item) {
@@ -677,42 +678,58 @@ export default function App() {
           'alert'
         );
       }
+      const cleanUser = (activeUser || 'Petugas').trim().toUpperCase();
       const prevQty = item.quantity || 0;
       const newQty = prevQty + 1;
       const now = new Date().toISOString();
+      const nextUserCounts: Record<string, number> = { ...(item.userCounts || {}) };
+      if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && item.lastUpdatedBy) {
+        nextUserCounts[item.lastUpdatedBy.trim().toUpperCase()] = prevQty;
+      }
+      nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + 1;
+
       const updatedItem: InventoryItem = {
         ...item,
         quantity: newQty,
-        lastUpdatedBy: activeUser,
+        lastUpdatedBy: cleanUser,
+        userCounts: nextUserCounts,
         updatedAt: now,
       };
 
       // 1. Instant Optimistic UI Update (0ms response)
-      setItems((prevItems) => prevItems.map((i) => (i.id === item.id ? updatedItem : i)));
+      const nextItems = itemsRef.current.map((i) => (i.id === item.id ? updatedItem : i));
+      itemsRef.current = nextItems;
+      setItems(nextItems);
       setActiveCountingItemId(item.id);
       if (soundEnabled) playScanSuccessSound();
       if (matchingItems.length === 1) {
         showToast(`[Hardware Scanner] +1 ${item.namaBarang} (Total: ${newQty} pcs)`, 'success');
       }
 
-      const log: ScanAuditLog = {
-        id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        itemId: item.id,
-        sku: item.sku,
-        namaBarang: item.namaBarang,
-        barcode: item.barcode,
-        user: activeUser,
-        action: 'SCAN_INCREMENT',
-        previousQty: prevQty,
-        newQty,
-        delta: 1,
-        notes: item.keterangan,
-        timestamp: now,
-      };
-
       try {
         markCloudSaving();
-        await saveItemToFirestore(updatedItem);
+        const txResult = await saveQuantityUpdateToFirestore({
+          itemId: item.id,
+          activeUser: cleanUser,
+          mode: 'add',
+          inputValue: 1,
+          fallbackItem: item,
+        });
+        setItems((prev) => prev.map((i) => (i.id === item.id ? txResult.updatedItem : i)));
+        const log: ScanAuditLog = {
+          id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+          itemId: item.id,
+          sku: item.sku,
+          namaBarang: item.namaBarang,
+          barcode: item.barcode,
+          user: cleanUser,
+          action: 'SCAN_INCREMENT',
+          previousQty: txResult.previousQty,
+          newQty: txResult.newQty,
+          delta: txResult.delta,
+          notes: item.keterangan,
+          timestamp: txResult.updatedItem.updatedAt,
+        };
         await saveLogToFirestore(log);
         markCloudSynced();
       } catch (err) {
@@ -754,13 +771,21 @@ export default function App() {
     }
 
     if (local) {
+      const cleanUser = (activeUser || 'Petugas').trim().toUpperCase();
       const prevQty = local.quantity || 0;
       const newQty = prevQty + 1;
       const now = new Date().toISOString();
+      const nextUserCounts: Record<string, number> = { ...(local.userCounts || {}) };
+      if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && local.lastUpdatedBy) {
+        nextUserCounts[local.lastUpdatedBy.trim().toUpperCase()] = prevQty;
+      }
+      nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + 1;
+
       const updatedItem: InventoryItem = {
         ...local,
         quantity: newQty,
-        lastUpdatedBy: activeUser,
+        lastUpdatedBy: cleanUser,
+        userCounts: nextUserCounts,
         updatedAt: now,
       };
 
@@ -772,25 +797,32 @@ export default function App() {
       if (soundEnabled) playScanSuccessSound();
       showToast(`+1 ${local.namaBarang} (Total: ${newQty} pcs)`, 'success');
 
-      const log: ScanAuditLog = {
-        id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        itemId: local.id,
-        sku: local.sku,
-        namaBarang: local.namaBarang,
-        barcode: local.barcode,
-        user: activeUser,
-        action: 'SCAN_INCREMENT',
-        previousQty: prevQty,
-        newQty,
-        delta: 1,
-        notes: local.keterangan,
-        timestamp: now,
-      };
-
-      // Fire Cloud persistence in background so scanner stays 100% responsive for rapid scans
+      // Fire atomic Cloud transaction in background so scanner stays 100% responsive for rapid scans
       markCloudSaving();
-      Promise.all([saveItemToFirestore(updatedItem), saveLogToFirestore(log)])
-        .then(() => {
+      saveQuantityUpdateToFirestore({
+        itemId: local.id,
+        activeUser: cleanUser,
+        mode: 'add',
+        inputValue: 1,
+        fallbackItem: local,
+      })
+        .then(async (txResult) => {
+          setItems((prev) => prev.map((i) => (i.id === local.id ? txResult.updatedItem : i)));
+          const log: ScanAuditLog = {
+            id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+            itemId: local.id,
+            sku: local.sku,
+            namaBarang: local.namaBarang,
+            barcode: local.barcode,
+            user: cleanUser,
+            action: 'SCAN_INCREMENT',
+            previousQty: txResult.previousQty,
+            newQty: txResult.newQty,
+            delta: txResult.delta,
+            notes: local.keterangan,
+            timestamp: txResult.updatedItem.updatedAt,
+          };
+          await saveLogToFirestore(log);
           markCloudSynced();
         })
         .catch((err) => {
@@ -880,7 +912,7 @@ export default function App() {
   soundEnabledRef.current = soundEnabled;
 
   const handleQuickDelta = useCallback((itemId: string, delta: number) => {
-    const user = activeUserRef.current;
+    const user = (activeUserRef.current || 'Petugas').trim().toUpperCase();
     const now = new Date().toISOString();
 
     if (soundEnabledRef.current) {
@@ -895,10 +927,20 @@ export default function App() {
         if (i.id !== itemId) return i;
         prevQty = i.quantity || 0;
         const newQty = Math.max(0, prevQty + delta);
+        const applied = newQty - prevQty;
+        const nextUserCounts: Record<string, number> = { ...(i.userCounts || {}) };
+        if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && i.lastUpdatedBy) {
+          nextUserCounts[i.lastUpdatedBy.trim().toUpperCase()] = prevQty;
+        }
+        const userTotal = Math.max(0, (nextUserCounts[user] || 0) + applied);
+        if (userTotal > 0) nextUserCounts[user] = userTotal;
+        else delete nextUserCounts[user];
+
         updatedItem = {
           ...i,
           quantity: newQty,
           lastUpdatedBy: user,
+          userCounts: nextUserCounts,
           updatedAt: now,
         };
         return updatedItem;
@@ -920,27 +962,35 @@ export default function App() {
         if (!entry) return;
 
         const netDelta = entry.latestItem.quantity - entry.initialQty;
-        const log: ScanAuditLog = {
-          id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          itemId: entry.latestItem.id,
-          sku: entry.latestItem.sku,
-          namaBarang: entry.latestItem.namaBarang,
-          barcode: entry.latestItem.barcode,
-          user: entry.user,
-          action: netDelta > 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
-          previousQty: entry.initialQty,
-          newQty: entry.latestItem.quantity,
-          delta: netDelta,
-          notes: entry.latestItem.keterangan,
-          timestamp: entry.latestItem.updatedAt,
-        };
+        if (netDelta === 0) return;
 
         try {
           markCloudSaving();
-          await Promise.all([
-            saveItemToFirestore(entry.latestItem),
-            saveLogToFirestore(log),
-          ]);
+          const txResult = await saveQuantityUpdateToFirestore({
+            itemId: entry.latestItem.id,
+            activeUser: entry.user,
+            mode: 'add',
+            inputValue: netDelta,
+            fallbackItem: entry.latestItem,
+          });
+          setItems((prev) =>
+            prev.map((i) => (i.id === entry.latestItem.id ? txResult.updatedItem : i))
+          );
+          const log: ScanAuditLog = {
+            id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: entry.latestItem.id,
+            sku: entry.latestItem.sku,
+            namaBarang: entry.latestItem.namaBarang,
+            barcode: entry.latestItem.barcode,
+            user: entry.user,
+            action: txResult.delta > 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
+            previousQty: txResult.previousQty,
+            newQty: txResult.newQty,
+            delta: txResult.delta,
+            notes: entry.latestItem.keterangan,
+            timestamp: txResult.updatedItem.updatedAt,
+          };
+          await saveLogToFirestore(log);
           markCloudSynced();
         } catch (err) {
           console.error('Quick delta error:', err);
@@ -960,7 +1010,9 @@ export default function App() {
   }, [markCloudSaving, markCloudSynced]);
 
   // Save new or edited item directly to Firebase Cloud
-  const handleSaveItem = async (itemData: Partial<InventoryItem>): Promise<boolean> => {
+  const handleSaveItem = async (
+    itemData: Partial<InventoryItem> & { addedQuantity?: number }
+  ): Promise<boolean> => {
     try {
       const isEdit = Boolean(itemData.id);
       const now = new Date().toISOString();
@@ -968,7 +1020,15 @@ export default function App() {
       if (isEdit && itemData.id) {
         const existing = items.find((i) => i.id === itemData.id);
         const prevQty = existing?.quantity || 0;
+        const explicitAddedQty =
+          itemData.addedQuantity !== undefined ? Math.max(0, Math.round(Number(itemData.addedQuantity) || 0)) : 0;
         const newQty = itemData.quantity !== undefined ? Number(itemData.quantity) : prevQty;
+        const qtyChanged = explicitAddedQty > 0 || newQty !== prevQty;
+        const cleanUser = (activeUser || 'Petugas').trim().toUpperCase();
+        const existingLastUser = (existing?.lastUpdatedBy || '').trim().toUpperCase();
+        const isDifferentUserQtyChange =
+          qtyChanged && prevQty > 0 && Boolean(existingLastUser) && existingLastUser !== cleanUser;
+
         const resolvedIsiPerDus =
           itemData.isiPerDus !== undefined && Number(itemData.isiPerDus) > 0
             ? Math.max(1, Math.round(Number(itemData.isiPerDus)))
@@ -977,6 +1037,95 @@ export default function App() {
           itemData.isiPerPack !== undefined && Number(itemData.isiPerPack) > 0
             ? Math.max(1, Math.round(Number(itemData.isiPerPack)))
             : existing?.isiPerPack;
+
+        // If quantity was unchanged during master edit, keep original lastUpdatedBy & userCounts intact
+        const nextUserCounts: Record<string, number> = { ...(existing?.userCounts || {}) };
+        if (qtyChanged) {
+          if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && existingLastUser) {
+            nextUserCounts[existingLastUser] = prevQty;
+          }
+          if (isDifferentUserQtyChange) {
+            const addedByUser = explicitAddedQty > 0 ? explicitAddedQty : Math.max(0, newQty);
+            const finalTotal = prevQty + addedByUser;
+            nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + addedByUser;
+            const updatedMetadataItem: InventoryItem = {
+              id: itemData.id,
+              sku: (itemData.sku || existing?.sku || '').trim().toUpperCase(),
+              namaBarang: (itemData.namaBarang || existing?.namaBarang || '').trim(),
+              barcode: (itemData.barcode !== undefined ? itemData.barcode : existing?.barcode || '').trim(),
+              kategori: itemData.kategori || existing?.kategori || 'Umum',
+              satuan: itemData.satuan || existing?.satuan || 'pcs',
+              ...(resolvedIsiPerDus !== undefined ? { isiPerDus: resolvedIsiPerDus } : {}),
+              ...(resolvedIsiPerPack !== undefined ? { isiPerPack: resolvedIsiPerPack } : {}),
+              quantity: finalTotal,
+              quantitySystem: itemData.quantitySystem !== undefined ? Number(itemData.quantitySystem) : (existing?.quantitySystem || 0),
+              stokAwal: itemData.stokAwal !== undefined ? Number(itemData.stokAwal) : (existing?.stokAwal ?? existing?.quantitySystem ?? 0),
+              stokMinimum: itemData.stokMinimum !== undefined ? Number(itemData.stokMinimum) : (existing?.stokMinimum ?? 5),
+              hargaModal: itemData.hargaModal !== undefined ? Number(itemData.hargaModal) : (existing?.hargaModal || 0),
+              hargaJual: itemData.hargaJual !== undefined ? Number(itemData.hargaJual) : (existing?.hargaJual || 0),
+              status: itemData.status || existing?.status || 'AKTIF',
+              keterangan: itemData.keterangan !== undefined ? itemData.keterangan : (existing?.keterangan || ''),
+              lastUpdatedBy: cleanUser,
+              userCounts: nextUserCounts,
+              updatedAt: now,
+            };
+            setItems((prev) => prev.map((i) => (i.id === updatedMetadataItem.id ? updatedMetadataItem : i)));
+            markCloudSaving();
+            const txResult = await saveQuantityUpdateToFirestore({
+              itemId: itemData.id,
+              activeUser: cleanUser,
+              mode: 'add',
+              inputValue: addedByUser,
+              notes: updatedMetadataItem.keterangan,
+              isiPerDus: resolvedIsiPerDus,
+              isiPerPack: resolvedIsiPerPack,
+              metadataUpdates: {
+                sku: updatedMetadataItem.sku,
+                namaBarang: updatedMetadataItem.namaBarang,
+                barcode: updatedMetadataItem.barcode,
+                kategori: updatedMetadataItem.kategori,
+                satuan: updatedMetadataItem.satuan,
+                quantitySystem: updatedMetadataItem.quantitySystem,
+                stokAwal: updatedMetadataItem.stokAwal,
+                stokMinimum: updatedMetadataItem.stokMinimum,
+                hargaModal: updatedMetadataItem.hargaModal,
+                hargaJual: updatedMetadataItem.hargaJual,
+                status: updatedMetadataItem.status,
+                keterangan: updatedMetadataItem.keterangan,
+              },
+              fallbackItem: updatedMetadataItem,
+            });
+            setItems((prev) => prev.map((i) => (i.id === updatedMetadataItem.id ? txResult.updatedItem : i)));
+            await saveLogToFirestore({
+              id: `log-${Date.now()}`,
+              itemId: updatedMetadataItem.id,
+              sku: updatedMetadataItem.sku,
+              namaBarang: updatedMetadataItem.namaBarang,
+              barcode: updatedMetadataItem.barcode,
+              user: cleanUser,
+              action: 'UPDATE_ITEM',
+              previousQty: txResult.previousQty,
+              newQty: txResult.newQty,
+              delta: txResult.delta,
+              notes: updatedMetadataItem.keterangan || `Tambah stok +${txResult.delta} via Edit Barang`,
+              timestamp: txResult.updatedItem.updatedAt,
+            });
+            markCloudSynced();
+            showToast(`+${txResult.delta} ${updatedMetadataItem.namaBarang} ditambahkan (${txResult.previousQty} → ${txResult.newQty} pcs)`, 'success');
+            return true;
+          }
+          if (newQty === 0) {
+            Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+          } else if (Object.keys(nextUserCounts).length <= 1) {
+            Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+            nextUserCounts[cleanUser] = newQty;
+          } else {
+            const delta = newQty - prevQty;
+            const userVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + delta);
+            if (userVal > 0) nextUserCounts[cleanUser] = userVal;
+            else delete nextUserCounts[cleanUser];
+          }
+        }
 
         const updatedItem: InventoryItem = {
           id: itemData.id,
@@ -995,7 +1144,8 @@ export default function App() {
           hargaJual: itemData.hargaJual !== undefined ? Number(itemData.hargaJual) : (existing?.hargaJual || 0),
           status: itemData.status || existing?.status || 'AKTIF',
           keterangan: itemData.keterangan !== undefined ? itemData.keterangan : (existing?.keterangan || ''),
-          lastUpdatedBy: activeUser,
+          lastUpdatedBy: qtyChanged ? cleanUser : (existing?.lastUpdatedBy || cleanUser),
+          ...(Object.keys(nextUserCounts).length > 0 ? { userCounts: nextUserCounts } : { userCounts: {} }),
           updatedAt: now,
         };
 
@@ -1008,7 +1158,7 @@ export default function App() {
           sku: updatedItem.sku,
           namaBarang: updatedItem.namaBarang,
           barcode: updatedItem.barcode,
-          user: activeUser,
+          user: cleanUser,
           action: 'UPDATE_ITEM',
           previousQty: prevQty,
           newQty,
@@ -1033,6 +1183,8 @@ export default function App() {
           itemData.isiPerPack !== undefined && Number(itemData.isiPerPack) > 0
             ? Math.max(1, Math.round(Number(itemData.isiPerPack)))
             : undefined;
+        const newQtyVal = Math.max(0, Number(itemData.quantity) || 0);
+        const cleanCreator = (activeUser || 'Petugas').trim().toUpperCase();
         const newItem: InventoryItem = {
           id: `item-${Date.now()}`,
           sku: cleanSku,
@@ -1042,7 +1194,7 @@ export default function App() {
           satuan: itemData.satuan || 'pcs',
           ...(validNewIsiPerDus !== undefined ? { isiPerDus: validNewIsiPerDus } : {}),
           ...(validNewIsiPerPack !== undefined ? { isiPerPack: validNewIsiPerPack } : {}),
-          quantity: Math.max(0, Number(itemData.quantity) || 0),
+          quantity: newQtyVal,
           quantitySystem: Math.max(0, Number(itemData.quantitySystem) || 0),
           stokAwal: itemData.stokAwal !== undefined ? Math.max(0, Number(itemData.stokAwal)) : Math.max(0, Number(itemData.quantitySystem) || 0),
           stokMinimum: itemData.stokMinimum !== undefined ? Math.max(0, Number(itemData.stokMinimum)) : 5,
@@ -1050,7 +1202,8 @@ export default function App() {
           hargaJual: Math.max(0, Number(itemData.hargaJual) || 0),
           status: itemData.status || 'AKTIF',
           keterangan: itemData.keterangan || 'Barang Baru Ditambahkan',
-          lastUpdatedBy: activeUser,
+          lastUpdatedBy: cleanCreator,
+          ...(newQtyVal > 0 ? { userCounts: { [cleanCreator]: newQtyVal } } : { userCounts: {} }),
           updatedAt: now,
         };
 
@@ -1224,13 +1377,15 @@ export default function App() {
     [markCloudSaving, markCloudSynced]
   );
 
-  // Save Quick Adjust dialog directly to Firebase Cloud
+  // Save Quick Adjust / Calculator / Scanner quantity directly to Firebase Cloud.
+  // Automatically ADDS to existing stock when inputted by a different user!
   const handleSaveQuickAdjust = async (
     itemId: string,
-    newQuantity: number,
+    inputQuantity: number,
     notes?: string,
     isiPerDus?: number,
-    isiPerPack?: number
+    isiPerPack?: number,
+    quantityMode?: 'add' | 'set'
   ): Promise<boolean> => {
     try {
       const pendingIsiTimer = pendingIsiMapRef.current.get(itemId);
@@ -1249,6 +1404,20 @@ export default function App() {
       const target = latestItems.find((i) => i.id === itemId);
       if (!target) return false;
 
+      const cleanUser = (activeUser || 'Petugas').trim().toUpperCase();
+      const targetLastUser = (target.lastUpdatedBy || '').trim().toUpperCase();
+      const prevQty = Math.max(0, target.quantity || 0);
+
+      const isDifferentUserWithStock =
+        prevQty > 0 && Boolean(targetLastUser) && targetLastUser !== cleanUser;
+
+      const resolvedMode: 'add' | 'set' =
+        quantityMode || (isDifferentUserWithStock ? 'add' : 'set');
+
+      const safeInput = Math.max(0, Math.round(Number(inputQuantity) || 0));
+      const optimisticNewQty =
+        resolvedMode === 'add' ? prevQty + safeInput : safeInput;
+
       const resolvedIsiPerDus =
         isiPerDus !== undefined && Number(isiPerDus) > 0
           ? Math.max(1, Math.round(Number(isiPerDus)))
@@ -1259,14 +1428,35 @@ export default function App() {
           ? Math.max(1, Math.round(Number(isiPerPack)))
           : target.isiPerPack;
 
-      const prevQty = target.quantity || 0;
+      const nextUserCounts: Record<string, number> = { ...(target.userCounts || {}) };
+      if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && targetLastUser) {
+        nextUserCounts[targetLastUser] = prevQty;
+      }
+      if (resolvedMode === 'add') {
+        if (safeInput > 0) {
+          nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + safeInput;
+        }
+      } else if (optimisticNewQty === 0) {
+        Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+      } else if (Object.keys(nextUserCounts).length <= 1) {
+        Object.keys(nextUserCounts).forEach((k) => delete nextUserCounts[k]);
+        nextUserCounts[cleanUser] = optimisticNewQty;
+      } else {
+        const diff = optimisticNewQty - prevQty;
+        const userVal = Math.max(0, (nextUserCounts[cleanUser] || 0) + diff);
+        if (userVal > 0) nextUserCounts[cleanUser] = userVal;
+        else delete nextUserCounts[cleanUser];
+      }
+
+      const now = new Date().toISOString();
       const updatedItem: InventoryItem = {
         ...target,
         ...(resolvedIsiPerDus !== undefined ? { isiPerDus: resolvedIsiPerDus } : {}),
         ...(resolvedIsiPerPack !== undefined ? { isiPerPack: resolvedIsiPerPack } : {}),
-        quantity: Math.max(0, newQuantity),
-        lastUpdatedBy: activeUser,
-        updatedAt: new Date().toISOString(),
+        quantity: optimisticNewQty,
+        lastUpdatedBy: cleanUser,
+        userCounts: nextUserCounts,
+        updatedAt: now,
         keterangan: notes || target.keterangan,
       };
 
@@ -1276,24 +1466,55 @@ export default function App() {
       setItems(nextItems);
       if (soundEnabled) playScanSuccessSound();
 
-      const log: ScanAuditLog = {
-        id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        itemId: target.id,
-        sku: target.sku,
-        namaBarang: target.namaBarang,
-        barcode: target.barcode,
-        user: activeUser,
-        action: 'SET_QUANTITY',
-        previousQty: prevQty,
-        newQty: Math.max(0, newQuantity),
-        delta: Math.max(0, newQuantity) - prevQty,
-        notes: notes || target.keterangan,
-        timestamp: updatedItem.updatedAt,
-      };
+      if (resolvedMode === 'add') {
+        showToast(
+          `+${safeInput} ${target.namaBarang} ditambahkan (${prevQty} → ${optimisticNewQty} pcs).`,
+          'success'
+        );
+      } else {
+        showToast(`Stok fisik ${target.namaBarang} diset ke ${optimisticNewQty} pcs.`, 'success');
+      }
 
       markCloudSaving();
-      Promise.all([saveItemToFirestore(updatedItem), saveLogToFirestore(log)])
-        .then(() => {
+      saveQuantityUpdateToFirestore({
+        itemId,
+        activeUser: cleanUser,
+        mode: resolvedMode,
+        inputValue: safeInput,
+        expectedBaseQty: prevQty,
+        notes:
+          resolvedMode === 'add' && notes
+            ? `[Tambah +${safeInput} oleh ${cleanUser}] ${notes}`
+            : notes,
+        isiPerDus: resolvedIsiPerDus,
+        isiPerPack: resolvedIsiPerPack,
+        fallbackItem: target,
+      })
+        .then(async (txResult) => {
+          const synced = itemsRef.current.map((i) =>
+            i.id === itemId ? txResult.updatedItem : i
+          );
+          itemsRef.current = synced;
+          setItems(synced);
+
+          const log: ScanAuditLog = {
+            id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+            itemId: target.id,
+            sku: target.sku,
+            namaBarang: target.namaBarang,
+            barcode: target.barcode,
+            user: cleanUser,
+            action: txResult.wasMergedAdditive ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
+            previousQty: txResult.previousQty,
+            newQty: txResult.newQty,
+            delta: txResult.delta,
+            notes:
+              txResult.wasMergedAdditive
+                ? `Tambah +${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
+                : notes || target.keterangan,
+            timestamp: txResult.updatedItem.updatedAt,
+          };
+          await saveLogToFirestore(log);
           markCloudSynced();
         })
         .catch((err) => {
@@ -1301,7 +1522,6 @@ export default function App() {
           setCloudSyncStatus('error');
         });
 
-      showToast(`Stok fisik ${target.namaBarang} diset ke ${newQuantity} pcs.`, 'success');
       return true;
     } catch (err) {
       console.error('Error quick adjust:', err);
@@ -1505,6 +1725,7 @@ export default function App() {
       const resetItems: InventoryItem[] = items.map((i) => ({
         ...i,
         quantity: 0,
+        userCounts: {},
         lastUpdatedBy: activeUser,
         updatedAt: now,
       }));
@@ -2251,9 +2472,24 @@ export default function App() {
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         items={items}
+        activeUser={activeUser}
         onScanResult={handleCameraScanResult}
-        onApplyCalculatedQty={async (itemId, calculatedQty, notes, isiPerDus, isiPerPack) => {
-          return await handleSaveQuickAdjust(itemId, calculatedQty, notes, isiPerDus, isiPerPack);
+        onApplyCalculatedQty={async (
+          itemId,
+          calculatedQty,
+          notes,
+          isiPerDus,
+          isiPerPack,
+          quantityMode
+        ) => {
+          return await handleSaveQuickAdjust(
+            itemId,
+            calculatedQty,
+            notes,
+            isiPerDus,
+            isiPerPack,
+            quantityMode
+          );
         }}
         onOpenManualAdd={(code) => {
           setPrefilledBarcode(code);
@@ -2374,8 +2610,23 @@ export default function App() {
         }}
         targetItem={calcTargetItem}
         items={items}
-        onApplyQuantity={async (itemId, calculatedQty, notes, isiPerDus, isiPerPack) => {
-          const success = await handleSaveQuickAdjust(itemId, calculatedQty, notes, isiPerDus, isiPerPack);
+        activeUser={activeUser}
+        onApplyQuantity={async (
+          itemId,
+          calculatedQty,
+          notes,
+          isiPerDus,
+          isiPerPack,
+          quantityMode
+        ) => {
+          const success = await handleSaveQuickAdjust(
+            itemId,
+            calculatedQty,
+            notes,
+            isiPerDus,
+            isiPerPack,
+            quantityMode
+          );
           if (success) {
             setIsGlobalCalcOpen(false);
             setCalcTargetItem(null);

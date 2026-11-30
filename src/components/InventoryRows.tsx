@@ -132,6 +132,22 @@ export const MobileInventoryCard = React.memo<InventoryRowProps>(({
             Modal: {formatRupiah(item.hargaModal)}
             {item.hargaJual ? ` • Jual: ${formatRupiah(item.hargaJual)}` : ''}
           </div>
+          {item.userCounts && Object.keys(item.userCounts).length > 0 ? (
+            <div className="flex items-center gap-1 flex-wrap mt-1">
+              {Object.entries(item.userCounts).map(([uname, uqty]) => (
+                <span
+                  key={uname}
+                  className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60"
+                >
+                  {uname}: {uqty}
+                </span>
+              ))}
+            </div>
+          ) : item.lastUpdatedBy && qty > 0 ? (
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+              Petugas: {item.lastUpdatedBy}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -385,6 +401,18 @@ export const DesktopInventoryRow = React.memo<InventoryRowProps>(({
         <span className="font-semibold text-slate-800 dark:text-slate-200 text-[11px] block">
           {item.lastUpdatedBy || '-'}
         </span>
+        {item.userCounts && Object.keys(item.userCounts).length > 1 && (
+          <div className="flex items-center gap-1 flex-wrap mt-0.5">
+            {Object.entries(item.userCounts).map(([uname, uqty]) => (
+              <span
+                key={uname}
+                className="text-[9px] font-mono font-bold px-1 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60"
+              >
+                {uname}: {uqty}
+              </span>
+            ))}
+          </div>
+        )}
         <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
           {formatShortTime(item.updatedAt)}
         </span>

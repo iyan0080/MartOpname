@@ -7,7 +7,7 @@ import { QuantityCalculatorModal } from './QuantityCalculatorModal.tsx';
 interface ItemFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (itemData: Partial<InventoryItem>) => Promise<boolean>;
+  onSave: (itemData: Partial<InventoryItem> & { addedQuantity?: number }) => Promise<boolean>;
   initialData?: InventoryItem | null;
   prefilledBarcode?: string;
   activeUser: string;
@@ -35,6 +35,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [isiPerDus, setIsiPerDus] = useState<number | ''>('');
   const [isiPerPack, setIsiPerPack] = useState<number | ''>('');
   const [quantity, setQuantity] = useState<number | ''>(0);
+  const [addStockQty, setAddStockQty] = useState<number | ''>(0);
   const [quantitySystem, setQuantitySystem] = useState<number | ''>(0);
   const [hargaModal, setHargaModal] = useState<number | ''>(0);
   const [hargaJual, setHargaJual] = useState<number | ''>(0);
@@ -44,6 +45,14 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCalcOpen, setIsCalcOpen] = useState(false);
+
+  const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
+  const isDifferentUserEdit = Boolean(
+    initialData &&
+      (initialData.quantity || 0) > 0 &&
+      initialData.lastUpdatedBy &&
+      initialData.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
+  );
 
   // Check real-time duplicate SKU
   const duplicateSkuItem = useMemo(() => {
@@ -93,6 +102,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setIsiPerDus(initialData.isiPerDus && initialData.isiPerDus > 0 ? initialData.isiPerDus : '');
       setIsiPerPack(initialData.isiPerPack && initialData.isiPerPack > 0 ? initialData.isiPerPack : '');
       setQuantity(initialData.quantity !== undefined ? initialData.quantity : 0);
+      setAddStockQty(0);
       setQuantitySystem(initialData.quantitySystem !== undefined ? initialData.quantitySystem : 0);
       setHargaModal(initialData.hargaModal !== undefined ? initialData.hargaModal : 0);
       setHargaJual(initialData.hargaJual !== undefined ? initialData.hargaJual : 0);
@@ -111,6 +121,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setIsiPerDus('');
       setIsiPerPack('');
       setQuantity(1);
+      setAddStockQty(0);
       setQuantitySystem(1);
       setHargaModal(0);
       setHargaJual(0);
@@ -123,7 +134,12 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
   if (!isOpen) return null;
 
-  const numQty = typeof quantity === 'number' ? quantity : 0;
+  const numAddQty = typeof addStockQty === 'number' ? Math.max(0, addStockQty) : 0;
+  const numQty = isDifferentUserEdit
+    ? (initialData?.quantity || 0) + numAddQty
+    : typeof quantity === 'number'
+    ? quantity
+    : 0;
   const numModal = typeof hargaModal === 'number' ? hargaModal : 0;
   const numJual = typeof hargaJual === 'number' ? hargaJual : 0;
   const numSysQty = typeof quantitySystem === 'number' ? quantitySystem : 0;
@@ -168,7 +184,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       satuan: satuan.trim() || 'pcs',
       ...(validIsiPerDus !== undefined ? { isiPerDus: validIsiPerDus } : {}),
       ...(validIsiPerPack !== undefined ? { isiPerPack: validIsiPerPack } : {}),
-      quantity: Math.max(0, numQty),
+      quantity: isDifferentUserEdit ? Math.max(0, initialData?.quantity || 0) : Math.max(0, numQty),
+      ...(isDifferentUserEdit && numAddQty > 0 ? { addedQuantity: numAddQty } : {}),
       quantitySystem: Math.max(0, numSysQty),
       stokAwal: Math.max(0, numSysQty),
       stokMinimum: Math.max(0, numMinStok),
@@ -429,7 +446,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Stok Fisik Opname ({satuan})
+                    {isDifferentUserEdit
+                      ? `Tambah Stok (+) oleh ${cleanActiveUser}`
+                      : `Stok Fisik Opname (${satuan})`}
                   </label>
                   <button
                     type="button"
@@ -439,24 +458,54 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                     <Calculator className="w-3 h-3" /> Hitung Dus/Rak
                   </button>
                 </div>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min="0"
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value === '' ? '' : Number(e.target.value))}
-                    placeholder="0"
-                    className="flex-1 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500 font-mono font-semibold"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsCalcOpen(true)}
-                    className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
-                    title="Buka kalkulator kuantitas"
-                  >
-                    <Calculator className="w-4 h-4" />
-                  </button>
-                </div>
+                {isDifferentUserEdit && initialData ? (
+                  <div className="space-y-1.5">
+                    <div className="flex gap-1.5 items-center">
+                      <div className="px-2.5 py-2 text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 shrink-0">
+                        {initialData.quantity} +
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        value={addStockQty}
+                        onChange={(e) => setAddStockQty(e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))}
+                        placeholder="0"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 rounded-lg focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setIsCalcOpen(true)}
+                        className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 shrink-0"
+                        title="Buka kalkulator kuantitas"
+                      >
+                        <Calculator className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
+                      Stok {initialData.lastUpdatedBy}: <strong>{initialData.quantity}</strong> · Total akhir:{' '}
+                      <strong className="font-mono">{numQty} {satuan}</strong>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="0"
+                      className="flex-1 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500 font-mono font-semibold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsCalcOpen(true)}
+                      className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
+                      title="Buka kalkulator kuantitas"
+                    >
+                      <Calculator className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Quantity Sistem (stok_awal) */}
@@ -594,10 +643,13 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       <QuantityCalculatorModal
         isOpen={isCalcOpen}
         onClose={() => setIsCalcOpen(false)}
+        activeUser={activeUser}
+        disableAdditiveInit={true}
         targetItem={
           initialData
             ? {
                 ...initialData,
+                quantity: isDifferentUserEdit ? numAddQty : numQty,
                 ...(typeof isiPerDus === 'number' && isiPerDus > 0 ? { isiPerDus } : {}),
                 ...(typeof isiPerPack === 'number' && isiPerPack > 0 ? { isiPerPack } : {}),
               }
@@ -618,7 +670,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               }
         }
         onSelectResult={(res, resIsi, resIsiPack) => {
-          setQuantity(res);
+          if (isDifferentUserEdit) {
+            setAddStockQty(res);
+          } else {
+            setQuantity(res);
+          }
           if (resIsi && resIsi > 0) {
             setIsiPerDus(resIsi);
           }
@@ -628,7 +684,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           setIsCalcOpen(false);
         }}
         onApplyQuantity={async (_id, resQty, _notes, resIsi, resIsiPack) => {
-          setQuantity(resQty);
+          if (isDifferentUserEdit) {
+            setAddStockQty(resQty);
+          } else {
+            setQuantity(resQty);
+          }
           if (resIsi && resIsi > 0) {
             setIsiPerDus(resIsi);
           }
