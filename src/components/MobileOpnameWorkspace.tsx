@@ -43,6 +43,7 @@ interface MobileOpnameWorkspaceProps {
   stats: InventoryStats | null;
   isLoading: boolean;
   activeUser: string;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
   onBarcodeSearchSubmit: (e: React.FormEvent) => void;
@@ -115,6 +116,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   stats,
   isLoading,
   activeUser,
+  searchInputRef,
   searchQuery,
   onSearchQueryChange,
   onBarcodeSearchSubmit,
@@ -578,6 +580,8 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
         >
           <QrCode className="w-5 h-5 text-[#004ac6] dark:text-blue-400 shrink-0" />
           <input
+            ref={searchInputRef}
+            autoFocus
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -587,7 +591,10 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
           {searchQuery && (
             <button
               type="button"
-              onClick={() => onSearchQueryChange('')}
+              onClick={() => {
+                onSearchQueryChange('');
+                searchInputRef.current?.focus({ preventScroll: true });
+              }}
               className="w-6 h-6 rounded flex items-center justify-center text-[#737686] hover:text-[#131b2e] dark:text-slate-400 dark:hover:text-white text-sm shrink-0"
               aria-label="Hapus pencarian"
             >

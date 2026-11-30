@@ -209,9 +209,11 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
     if (mod === 'dashboard') {
       setIsOverviewMode(true);
       onSelectViewTab('opname');
+      window.setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 40);
     } else if (mod === 'opname') {
       setIsOverviewMode(false);
       onSelectViewTab('opname');
+      window.setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 40);
     } else if (mod === 'kategori') {
       onSelectViewTab('kategori');
     } else if (mod === 'laporan') {
@@ -982,6 +984,7 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
                       </div>
                       <input
                         ref={searchInputRef}
+                        autoFocus
                         type="text"
                         value={searchQuery}
                         onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -992,7 +995,10 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
                         {searchQuery && (
                           <button
                             type="button"
-                            onClick={() => onSearchQueryChange('')}
+                            onClick={() => {
+                              onSearchQueryChange('');
+                              searchInputRef.current?.focus({ preventScroll: true });
+                            }}
                             className="px-1.5 py-0.5 text-[#737686] hover:text-[#131b2e] dark:hover:text-white text-xs"
                             aria-label="Hapus pencarian"
                           >

@@ -575,7 +575,31 @@ export default function App() {
     }
   };
 
-  // Hardware Barcode Scanner Gun Keypress Listener (USB / Bluetooth HID)
+  // Default cursor placement on the barcode search input when entering workspace, returning to opname tab, or closing modals
+  useEffect(() => {
+    if (!hasEnteredWorkspace || isAnyModalActive || activeViewTab !== 'opname') return;
+
+    const focusTimer = window.setTimeout(() => {
+      const input = searchInputRef.current;
+      if (!input) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isTypingElsewhere =
+        activeEl &&
+        activeEl !== document.body &&
+        activeEl !== input &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable);
+      if (!isTypingElsewhere) {
+        input.focus({ preventScroll: true });
+      }
+    }, 60);
+
+    return () => window.clearTimeout(focusTimer);
+  }, [hasEnteredWorkspace, isAnyModalActive, activeViewTab, isDesktopViewport]);
+
+  // Hardware Barcode Scanner Gun Keypress Listener (USB / Bluetooth HID) & F2 quick focus
   // Physical barcode scanners type characters in quick bursts (<50ms) followed by 'Enter'
   useEffect(() => {
     if (!hasEnteredWorkspace) return;
@@ -584,6 +608,18 @@ export default function App() {
     let lastKeyTime = Date.now();
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2' && !isAnyModalActiveRef.current) {
+        e.preventDefault();
+        if (activeViewTabRef.current !== 'opname') {
+          setActiveViewTab('opname');
+        }
+        window.setTimeout(() => {
+          searchInputRef.current?.focus({ preventScroll: true });
+          searchInputRef.current?.select();
+        }, 30);
+        return;
+      }
+
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
         return;
@@ -2131,6 +2167,7 @@ export default function App() {
                 stats={stats}
                 isLoading={isLoading}
                 activeUser={activeUser}
+                searchInputRef={searchInputRef}
                 searchQuery={searchQuery}
                 onSearchQueryChange={setSearchQuery}
                 onBarcodeSearchSubmit={handleBarcodeSearchSubmit}
