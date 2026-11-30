@@ -49,6 +49,12 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
   const allItemsRef = useRef(allItems);
   allItemsRef.current = allItems;
+  const availableCategoriesRef = useRef(availableCategories);
+  availableCategoriesRef.current = availableCategories;
+  const prevOpenSessionRef = useRef<{ isOpen: boolean; itemId: string | null }>({
+    isOpen: false,
+    itemId: null,
+  });
 
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
   const hasExistingStockEdit = Boolean(initialData && (initialData.quantity || 0) > 0);
@@ -90,11 +96,28 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   }, [availableCategories, initialData]);
 
   useEffect(() => {
+    if (!isOpen) {
+      prevOpenSessionRef.current = { isOpen: false, itemId: null };
+      return;
+    }
+
+    const currentItemId = initialData?.id ?? null;
+    const isNewOpenSession =
+      !prevOpenSessionRef.current.isOpen ||
+      prevOpenSessionRef.current.itemId !== currentItemId;
+
+    if (!isNewOpenSession) {
+      return;
+    }
+
+    prevOpenSessionRef.current = { isOpen: true, itemId: currentItemId };
+    const latestCategories = availableCategoriesRef.current;
+
     if (initialData) {
       setSku(initialData.sku || '');
       setNamaBarang(initialData.namaBarang || '');
       setBarcode(initialData.barcode || '');
-      const existingCat = (initialData.kategori || '').trim() || (availableCategories[0] || 'Umum');
+      const existingCat = (initialData.kategori || '').trim() || (latestCategories[0] || 'Umum');
       setKategori(existingCat);
       setIsCustomCategory(false);
       setCustomCategoryName('');
@@ -111,10 +134,10 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setStatus(initialData.status || 'AKTIF');
       setKeterangan(initialData.keterangan || '');
     } else {
-      setSku(isOpen ? generateNextSequentialSku(allItemsRef.current) : '');
+      setSku(generateNextSequentialSku(allItemsRef.current));
       setNamaBarang('');
       setBarcode(prefilledBarcode || '');
-      const defaultCat = availableCategories[0] || 'Umum';
+      const defaultCat = latestCategories[0] || 'Umum';
       setKategori(defaultCat);
       setIsCustomCategory(false);
       setCustomCategoryName('');
@@ -132,7 +155,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setKeterangan('');
     }
     setError(null);
-  }, [initialData, prefilledBarcode, isOpen, availableCategories]);
+  }, [initialData, prefilledBarcode, isOpen]);
 
   if (!isOpen) return null;
 
@@ -206,7 +229,15 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape' && !isCalcOpen) {
+            onClose();
+          }
+        }}
+      >
         <div className="relative w-full max-w-xl bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
@@ -290,6 +321,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                   type="text"
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                    }
+                  }}
                   placeholder="Contoh: 8992388123456 atau kode QR"
                   className={`w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 font-mono ${
                     duplicateBarcodeItem
