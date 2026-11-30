@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import type { ZXingHtml5QrcodeDecoder } from 'html5-qrcode/esm/zxing-html5-qrcode-decoder';
 import {
   X,
   Camera,
@@ -20,6 +21,51 @@ import {
 import { playScanSuccessSound, playScanWarningSound } from '../utils/soundEffects.ts';
 import { extractScanCandidates, findItemsByScan } from '../utils/scanUtils.ts';
 import { InventoryItem } from '../types/inventory.ts';
+
+type VideoFrameVideoElement = HTMLVideoElement & {
+  requestVideoFrameCallback?: (callback: (now: number, metadata: unknown) => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+};
+
+const SILENT_SCANNER_LOGGER = {
+  log: () => {},
+  warn: () => {},
+  logError: () => {},
+  logErrors: () => {},
+};
+
+const QR_FORMATS = [
+  Html5QrcodeSupportedFormats.QR_CODE,
+  Html5QrcodeSupportedFormats.DATA_MATRIX,
+  Html5QrcodeSupportedFormats.AZTEC,
+];
+
+const BARCODE_1D_FORMATS = [
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.CODE_93,
+  Html5QrcodeSupportedFormats.CODABAR,
+  Html5QrcodeSupportedFormats.ITF,
+];
+
+const ALL_FORMATS = [...QR_FORMATS, ...BARCODE_1D_FORMATS];
+
+const NATIVE_QR_FORMATS = ['qr_code', 'data_matrix', 'aztec'];
+const NATIVE_1D_FORMATS = [
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'code_93',
+  'codabar',
+  'itf',
+];
 
 interface BarcodeScannerModalProps {
   isOpen: boolean;
@@ -95,7 +141,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [focusRipple, setFocusRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [scanFlash, setScanFlash] = useState(false);
 
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const videoRef = useRef<VideoFrameVideoElement | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const roiCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rotatedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
@@ -144,8 +193,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   activeItemRef.current = activeItem;
   const onScanResultRef = useRef(onScanResult);
   onScanResultRef.current = onScanResult;
-  const nativeRafRef = useRef<number | null>(null);
-  const containerId = 'interactive-barcode-scanner';
+  const decodeLoopHandleRef = useRef<{ type: 'vfc' | 'raf'; id: number } | null>(null);
+  const zxingDecodersRef = useRef<Partial<Record<'auto' | 'qr' | 'barcode', ZXingHtml5QrcodeDecoder>>>({});
 
   const setActiveItemSync = (item: InventoryItem | null) => {
     activeItemRef.current = item;
@@ -220,11 +269,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
   }, [activeItem]);
 
-  // Stop native BarcodeDetector loop helper
-  const stopNativeDetectorLoop = () => {
-    if (nativeRafRef.current !== null) {
-      cancelAnimationFrame(nativeRafRef.current);
-      nativeRafRef.current = null;
+  // Stop active decode loop cleanly
+  const stopDecodeLoop = () => {
+    const handle = decodeLoopHandleRef.current;
+    decodeLoopHandleRef.current = null;
+    if (!handle) return;
+    if (handle.type === 'vfc' && videoRef.current?.cancelVideoFrameCallback) {
+      try {
+        videoRef.current.cancelVideoFrameCallback(handle.id);
+      } catch {}
+    } else {
+      cancelAnimationFrame(handle.id);
     }
   };
 
@@ -247,55 +302,160 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
   };
 
-  // Helper to get active MediaStreamTrack from rendered <video>
+  // Helper to get active MediaStreamTrack
   const getActiveVideoTrack = (): MediaStreamTrack | null => {
-    const container = document.getElementById(containerId);
-    const videoEl = container?.querySelector('video') as HTMLVideoElement | null;
-    const stream = videoEl?.srcObject as MediaStream | null;
-    const track = stream?.getVideoTracks()?.[0] || null;
-    return track;
+    const stream = mediaStreamRef.current || (videoRef.current?.srcObject as MediaStream | null);
+    return stream?.getVideoTracks()?.[0] || null;
   };
 
-  // Start hardware-accelerated native BarcodeDetector loop directly on full-resolution HD <video>
-  const startNativeDetectorLoop = async () => {
-    stopNativeDetectorLoop();
-    if (typeof window === 'undefined' || !('BarcodeDetector' in window)) return;
+  // Compute exact visible video sub-rect under CSS object-cover, then crop centered reticle ROI at crisp sensor resolution
+  const drawCroppedRoiCanvas = (
+    videoEl: HTMLVideoElement,
+    targetType: 'auto' | 'qr' | 'barcode',
+    maxOutputWidth: number,
+    rotate90 = false
+  ): HTMLCanvasElement | null => {
+    const vw = videoEl.videoWidth;
+    const vh = videoEl.videoHeight;
+    if (!vw || !vh) return null;
 
-    const DetectorCtor = (window as any).BarcodeDetector;
-    let supportedSet = new Set<string>();
-    try {
-      if (typeof DetectorCtor.getSupportedFormats === 'function') {
-        const list: string[] = await DetectorCtor.getSupportedFormats();
-        supportedSet = new Set(list);
-      }
-    } catch {
-      return;
+    const containerW = viewportRef.current?.clientWidth || vw;
+    const containerH = viewportRef.current?.clientHeight || vh;
+
+    // Visible portion of raw video when rendered with object-cover
+    const videoAspect = vw / vh;
+    const boxAspect = containerW / Math.max(1, containerH);
+
+    let visW = vw;
+    let visH = vh;
+    let visX = 0;
+    let visY = 0;
+
+    if (videoAspect > boxAspect) {
+      visW = vh * boxAspect;
+      visX = (vw - visW) / 2;
+    } else {
+      visH = vw / boxAspect;
+      visY = (vh - visH) / 2;
     }
 
-    const allDesired = [
-      'qr_code',
-      'ean_13',
-      'ean_8',
-      'upc_a',
-      'upc_e',
-      'code_128',
-      'code_39',
-      'code_93',
-      'codabar',
-      'itf',
-      'data_matrix',
-      'aztec',
-    ];
-    const qrOnly = ['qr_code', 'data_matrix', 'aztec'];
-    const barcodeOnly = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'codabar', 'itf'];
+    // Crop ROI matching visual reticle proportions (+ slight forgiving margin)
+    let roiW = visW * 0.84;
+    let roiH = visH * 0.72;
+    if (targetType === 'barcode') {
+      roiW = visW * 0.88;
+      roiH = Math.min(visH * 0.56, Math.max(140, visH * 0.48));
+    } else if (targetType === 'qr') {
+      const side = Math.min(visW * 0.72, visH * 0.88);
+      roiW = side;
+      roiH = side;
+    }
 
-    const filterSupported = (list: string[]) =>
-      supportedSet.size > 0 ? list.filter((f) => supportedSet.has(f)) : list;
+    const sx = Math.max(0, Math.round(visX + (visW - roiW) / 2));
+    const sy = Math.max(0, Math.round(visY + (visH - roiH) / 2));
+    const sw = Math.max(32, Math.min(vw - sx, Math.round(roiW)));
+    const sh = Math.max(32, Math.min(vh - sy, Math.round(roiH)));
 
-    const makeDetector = (target: 'auto' | 'qr' | 'barcode') => {
-      const formats = filterSupported(
-        target === 'qr' ? qrOnly : target === 'barcode' ? barcodeOnly : allDesired
-      );
+    const scale = sw > maxOutputWidth ? maxOutputWidth / sw : 1;
+    const dw = Math.max(32, Math.round(sw * scale));
+    const dh = Math.max(32, Math.round(sh * scale));
+
+    if (!roiCanvasRef.current) {
+      roiCanvasRef.current = document.createElement('canvas');
+    }
+    const roiCanvas = roiCanvasRef.current;
+    if (roiCanvas.width !== dw || roiCanvas.height !== dh) {
+      roiCanvas.width = dw;
+      roiCanvas.height = dh;
+    }
+    const ctx = roiCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, dw, dh);
+
+    if (!rotate90) {
+      return roiCanvas;
+    }
+
+    if (!rotatedCanvasRef.current) {
+      rotatedCanvasRef.current = document.createElement('canvas');
+    }
+    const rotCanvas = rotatedCanvasRef.current;
+    if (rotCanvas.width !== dh || rotCanvas.height !== dw) {
+      rotCanvas.width = dh;
+      rotCanvas.height = dw;
+    }
+    const rCtx = rotCanvas.getContext('2d', { willReadFrequently: true });
+    if (!rCtx) return roiCanvas;
+    rCtx.save();
+    rCtx.translate(dh / 2, dw / 2);
+    rCtx.rotate(Math.PI / 2);
+    rCtx.drawImage(roiCanvas, -dw / 2, -dh / 2);
+    rCtx.restore();
+    return rotCanvas;
+  };
+
+  // Lazy-load pure-JS ZXing decoder ONLY when needed (iOS Safari, Firefox, or unsupported native 1D format)
+  const getZxingDecoder = async (
+    target: 'auto' | 'qr' | 'barcode',
+    tryHarder: boolean
+  ): Promise<ZXingHtml5QrcodeDecoder | null> => {
+    try {
+      let decoder = zxingDecodersRef.current[target];
+      if (!decoder) {
+        const mod = await import('html5-qrcode/esm/zxing-html5-qrcode-decoder');
+        const formats =
+          target === 'qr' ? QR_FORMATS : target === 'barcode' ? BARCODE_1D_FORMATS : ALL_FORMATS;
+        decoder = new mod.ZXingHtml5QrcodeDecoder(formats, false, SILENT_SCANNER_LOGGER);
+        zxingDecodersRef.current[target] = decoder;
+      }
+      // Dynamically adjust TRY_HARDER hint without reconstructing the decoder
+      const hints = (decoder as unknown as { hints?: Map<number, unknown> }).hints;
+      if (hints && typeof hints.set === 'function') {
+        // ZXing DecodeHintType.TRY_HARDER === 3
+        hints.set(3, tryHarder);
+      }
+      return decoder;
+    } catch {
+      return null;
+    }
+  };
+
+  // Adaptive single-loop decoder: uses hardware BarcodeDetector (zero JS CPU) when supported,
+  // alternating full-frame <video> + high-res cropped reticle ROI, and crisp cropped-ROI ZXing fallback on non-native browsers.
+  const startDecodeLoop = async (sessionId: number) => {
+    stopDecodeLoop();
+
+    let DetectorCtor: any = null;
+    let supportedNativeSet = new Set<string>();
+
+    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+      DetectorCtor = (window as unknown as { BarcodeDetector: any }).BarcodeDetector;
+      try {
+        if (typeof DetectorCtor.getSupportedFormats === 'function') {
+          const list: string[] = await DetectorCtor.getSupportedFormats();
+          supportedNativeSet = new Set(list);
+        } else {
+          NATIVE_QR_FORMATS.forEach((f) => supportedNativeSet.add(f));
+          NATIVE_1D_FORMATS.forEach((f) => supportedNativeSet.add(f));
+        }
+      } catch {
+        DetectorCtor = null;
+      }
+    }
+
+    if (sessionId !== scanSessionIdRef.current || !isOpenRef.current) return;
+
+    const filterNative = (list: string[]) => list.filter((f) => supportedNativeSet.has(f));
+    const nativeQrFormats = filterNative(NATIVE_QR_FORMATS);
+    const native1DFormats = filterNative(NATIVE_1D_FORMATS);
+    const nativeAllFormats = filterNative([...NATIVE_QR_FORMATS, ...NATIVE_1D_FORMATS]);
+
+    const makeNativeDetector = (target: 'auto' | 'qr' | 'barcode') => {
+      if (!DetectorCtor) return null;
+      const formats =
+        target === 'qr' ? nativeQrFormats : target === 'barcode' ? native1DFormats : nativeAllFormats;
       if (formats.length === 0) return null;
       try {
         return new DetectorCtor({ formats });
@@ -305,68 +465,132 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     };
 
     let activeTarget = scanTargetTypeRef.current;
-    let detector = makeDetector(activeTarget);
-    if (!detector) return;
+    let nativeDetector = makeNativeDetector(activeTarget);
 
-    let lastDetectTs = 0;
+    // Check if native BarcodeDetector fully covers the active target (avoid wasteful JS ZXing when hardware supports it!)
+    const isNativeCompleteFor = (target: 'auto' | 'qr' | 'barcode') => {
+      if (!nativeDetector) return false;
+      if (target === 'qr') return nativeQrFormats.length > 0;
+      if (target === 'barcode') return native1DFormats.length > 0;
+      return nativeQrFormats.length > 0 && native1DFormats.length > 0;
+    };
+
     let inFlight = false;
+    let lastDecodeTs = 0;
+    let frameCounter = 0;
 
-    const tick = (ts: number) => {
-      if (!isOpenRef.current || !scannerRef.current) return;
-      nativeRafRef.current = requestAnimationFrame(tick);
-
-      if (activeTarget !== scanTargetTypeRef.current) {
-        activeTarget = scanTargetTypeRef.current;
-        detector = makeDetector(activeTarget) || detector;
-      }
-
-      if (
-        inFlight ||
-        ts - lastDetectTs < 45 ||
-        isProcessingRef.current ||
-        isSavingQtyRef.current ||
-        pendingUnsavedActionRef.current !== null
-      ) {
+    const scheduleNext = () => {
+      if (sessionId !== scanSessionIdRef.current || !isOpenRef.current || !mediaStreamRef.current) {
         return;
       }
-
-      const container = document.getElementById(containerId);
-      const videoEl = container?.querySelector('video') as HTMLVideoElement | null;
-      if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
-        return;
-      }
-      if (videoEl.paused) {
-        videoEl.play().catch(() => {});
-        return;
-      }
-
-      lastDetectTs = ts;
-      inFlight = true;
-      try {
-        Promise.resolve(detector.detect(videoEl))
-          .then((barcodes: Array<{ rawValue?: string }>) => {
-            if (barcodes && barcodes.length > 0) {
-              const first = barcodes.find((b) => b.rawValue && b.rawValue.trim().length > 0);
-              if (first?.rawValue) {
-                handleBarcodeDetected(first.rawValue);
-              }
-            }
-          })
-          .catch(() => {
-            // Ignore transient frame decode errors
-          })
-          .finally(() => {
-            inFlight = false;
-          });
-      } catch {
-        inFlight = false;
+      const videoEl = videoRef.current;
+      if (videoEl?.requestVideoFrameCallback) {
+        const id = videoEl.requestVideoFrameCallback((now) => void runFrame(now));
+        decodeLoopHandleRef.current = { type: 'vfc', id };
+      } else {
+        const id = requestAnimationFrame((now) => void runFrame(now));
+        decodeLoopHandleRef.current = { type: 'raf', id };
       }
     };
 
-    nativeRafRef.current = requestAnimationFrame(tick);
+    const runFrame = async (ts: number) => {
+      if (sessionId !== scanSessionIdRef.current || !isOpenRef.current || !mediaStreamRef.current) {
+        return;
+      }
+
+      const target = scanTargetTypeRef.current;
+      if (activeTarget !== target) {
+        activeTarget = target;
+        nativeDetector = makeNativeDetector(activeTarget);
+      }
+
+      const nativeComplete = isNativeCompleteFor(target);
+      const minIntervalMs = nativeComplete ? 35 : 75;
+
+      const videoEl = videoRef.current;
+      if (
+        inFlight ||
+        ts - lastDecodeTs < minIntervalMs ||
+        isProcessingRef.current ||
+        isSavingQtyRef.current ||
+        pendingUnsavedActionRef.current !== null ||
+        !videoEl ||
+        videoEl.readyState < 2 ||
+        videoEl.videoWidth === 0
+      ) {
+        scheduleNext();
+        return;
+      }
+
+      if (videoEl.paused) {
+        videoEl.play().catch(() => {});
+        scheduleNext();
+        return;
+      }
+
+      lastDecodeTs = ts;
+      inFlight = true;
+      frameCounter += 1;
+
+      try {
+        let decodedValue: string | null = null;
+
+        // 1. Hardware Native Fast Path (zero main-thread JS decoding overhead!)
+        if (nativeDetector) {
+          // Alternate between full-frame <video> (instant wide capture) and crisp cropped ROI canvas (boosts small/distant 1D barcodes)
+          const useRoiCrop = frameCounter % 2 === 0;
+          const source: CanvasImageSource = useRoiCrop
+            ? drawCroppedRoiCanvas(videoEl, target, 960) || videoEl
+            : videoEl;
+
+          try {
+            const results: Array<{ rawValue?: string }> = await nativeDetector.detect(source);
+            const first = results?.find((b) => b.rawValue && b.rawValue.trim().length > 0);
+            if (first?.rawValue) {
+              decodedValue = first.rawValue;
+            }
+          } catch {
+            // Ignore transient GPU/video frame error
+          }
+        }
+
+        // 2. Crisp Cropped-ROI JS ZXing Fallback (only runs if native lacks 1D/QR support or isn't available)
+        if (!decodedValue && !nativeComplete) {
+          // If native already handled QR in 'auto' mode, narrow JS fallback exclusively to 1D barcodes for speed
+          const zxingTarget: 'auto' | 'qr' | 'barcode' =
+            nativeDetector && target === 'auto' && nativeQrFormats.length > 0 ? 'barcode' : target;
+          const useHarder = frameCounter % 3 === 0;
+          const rotateVertical = zxingTarget !== 'qr' && frameCounter % 4 === 0;
+
+          const roiCanvas = drawCroppedRoiCanvas(videoEl, zxingTarget, 720, rotateVertical);
+          if (roiCanvas) {
+            const decoder = await getZxingDecoder(zxingTarget, useHarder);
+            if (decoder) {
+              try {
+                const res = await decoder.decodeAsync(roiCanvas);
+                if (res?.text && res.text.trim().length > 0) {
+                  decodedValue = res.text;
+                }
+              } catch {
+                // NotFoundException on normal empty frames
+              }
+            }
+          }
+        }
+
+        if (decodedValue && sessionId === scanSessionIdRef.current && isOpenRef.current) {
+          handleBarcodeDetected(decodedValue);
+        }
+      } finally {
+        inFlight = false;
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
   };
 
-  // Start scanner immediately on open (no slow pre-getCameras probe!)
+  // Start scanner immediately on open (direct HD stream, 0ms library init delay)
   useEffect(() => {
     if (!isOpen) {
       stopScanner();
@@ -384,7 +608,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
 
     resetCooldownForNextScan();
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       startScanner(selectedCameraId || undefined);
     } else {
       setCameraError('Browser tidak mendukung akses kamera langsung. Silakan ketik kode secara manual.');
@@ -396,9 +620,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   }, [isOpen]);
 
   const startScanner = async (explicitCameraId?: string) => {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-
     const sessionId = ++scanSessionIdRef.current;
 
     try {
@@ -408,103 +629,86 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setZoomRange(null);
       setZoomLevel(1);
 
-      if (scannerRef.current) {
-        await stopScanner(false);
-      }
-
+      await stopScanner(false);
       if (sessionId !== scanSessionIdRef.current || !isOpenRef.current) return;
 
-      // Explicitly register QR Code and all 1D barcode formats + enable native BarcodeDetector
-      const html5QrCode = new Html5Qrcode(containerId, {
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.QR_CODE,
-          Html5QrcodeSupportedFormats.DATA_MATRIX,
-          Html5QrcodeSupportedFormats.AZTEC,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.CODE_93,
-          Html5QrcodeSupportedFormats.CODABAR,
-          Html5QrcodeSupportedFormats.ITF,
-        ],
-        useBarCodeDetectorIfSupported: true,
-        experimentalFeatures: {
-          useBarCodeDetectorIfSupported: true,
-        },
-        verbose: false,
-      });
+      const baseTarget: MediaTrackConstraints = explicitCameraId
+        ? { deviceId: { exact: explicitCameraId } }
+        : { facingMode: { ideal: 'environment' } };
 
-      scannerRef.current = html5QrCode;
-
-      const hdConstraints: MediaTrackConstraints = explicitCameraId
-        ? {
-            deviceId: { exact: explicitCameraId },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 },
-          }
-        : {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 },
-          };
-
-      const scanConfig = {
-        fps: 25,
-        disableFlip: true,
-        videoConstraints: hdConstraints,
-      };
-
-      const onDecoded = (decodedText: string) => {
-        if (isSavingQtyRef.current) return;
-        handleBarcodeDetected(decodedText);
-      };
-
-      try {
-        await html5QrCode.start(
-          explicitCameraId || { facingMode: 'environment' },
-          scanConfig,
-          onDecoded,
-          () => {}
-        );
-      } catch (primaryErr) {
-        // Fallback if device rejects HD / ideal constraints
-        await html5QrCode.start(
-          explicitCameraId || { facingMode: 'environment' },
-          {
-            fps: 25,
-            disableFlip: true,
+      const attempts: MediaStreamConstraints[] = [
+        {
+          video: {
+            ...baseTarget,
+            width: { ideal: 1920, min: 640 },
+            height: { ideal: 1080, min: 480 },
+            frameRate: { ideal: 30, max: 60 },
           },
-          onDecoded,
-          () => {}
-        );
-        void primaryErr;
+          audio: false,
+        },
+        {
+          video: {
+            ...baseTarget,
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
+          },
+          audio: false,
+        },
+        {
+          video: baseTarget,
+          audio: false,
+        },
+        {
+          video: true,
+          audio: false,
+        },
+      ];
+
+      let stream: MediaStream | null = null;
+      let lastErr: unknown = null;
+      for (const constraints of attempts) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
       }
 
-      // If modal closed or superseded by a newer startScanner session, tear down cleanly
+      if (!stream) {
+        throw lastErr || new Error('Kamera tidak tersedia');
+      }
+
+      // If modal closed or superseded while awaiting getUserMedia, release tracks cleanly
       if (sessionId !== scanSessionIdRef.current || !isOpenRef.current) {
-        try {
-          if (html5QrCode.isScanning) {
-            await html5QrCode.stop();
-          }
-          html5QrCode.clear();
-        } catch {}
-        if (scannerRef.current === html5QrCode) {
-          scannerRef.current = null;
-        }
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      const videoEl = videoRef.current;
+      if (!videoEl) {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        return;
+      }
+
+      videoEl.srcObject = stream;
+      await videoEl.play().catch(() => {});
+
+      if (sessionId !== scanSessionIdRef.current || !isOpenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
         return;
       }
 
       setIsScanning(true);
 
-      // Refresh camera list in background & read active track capabilities (autofocus, torch, zoom)
+      // Refresh camera list in background & apply optimal camera track capabilities
       refreshCameraDevicesList();
 
-      const track = getActiveVideoTrack();
+      const track = stream.getVideoTracks()?.[0] || null;
       if (track) {
         const settings = track.getSettings?.();
         if (settings?.deviceId && !explicitCameraId) {
@@ -513,18 +717,29 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
         const caps = track.getCapabilities?.() as any;
         if (caps) {
-          // Enable continuous autofocus if supported by device camera
+          const advanced: Record<string, unknown> = {};
           if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-            track
-              .applyConstraints({
-                advanced: [{ focusMode: 'continuous' } as any],
-              })
-              .catch(() => {});
+            advanced.focusMode = 'continuous';
           }
+          if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+            advanced.exposureMode = 'continuous';
+          }
+          if (Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
+            advanced.whiteBalanceMode = 'continuous';
+          }
+          if (Object.keys(advanced).length > 0) {
+            track.applyConstraints({ advanced: [advanced as any] }).catch(() => {});
+          }
+
           if (caps.torch) {
             setHasTorch(true);
           }
-          if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+          if (
+            caps.zoom &&
+            typeof caps.zoom.min === 'number' &&
+            typeof caps.zoom.max === 'number' &&
+            caps.zoom.max > caps.zoom.min
+          ) {
             setZoomRange({
               min: caps.zoom.min,
               max: caps.zoom.max,
@@ -534,8 +749,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         }
       }
 
-      // Launch parallel full-resolution native BarcodeDetector fast path
-      startNativeDetectorLoop();
+      // Start responsive hardware/ROI decode loop
+      void startDecodeLoop(sessionId);
     } catch (err: any) {
       if (sessionId === scanSessionIdRef.current && isOpenRef.current) {
         console.warn('Failed to start scanner:', err);
@@ -553,28 +768,32 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     if (bumpSession) {
       scanSessionIdRef.current += 1;
     }
-    stopNativeDetectorLoop();
-    if (scannerRef.current) {
-      const scanner = scannerRef.current;
-      scannerRef.current = null;
+    stopDecodeLoop();
+
+    if (mediaStreamRef.current) {
       try {
-        if (scanner.isScanning) {
-          await scanner.stop();
-        }
-        scanner.clear();
-      } catch (e) {
-        console.warn('Safe cleanup scanner warning:', e);
-      }
-      setIsScanning(false);
-      setIsTorchOn(false);
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      } catch {}
+      mediaStreamRef.current = null;
     }
+
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      } catch {}
+    }
+
+    setIsScanning(false);
+    setIsTorchOn(false);
   };
 
   const toggleTorch = async () => {
-    if (!scannerRef.current || !hasTorch) return;
+    const track = getActiveVideoTrack();
+    if (!track || !hasTorch) return;
     try {
       const nextState = !isTorchOn;
-      await scannerRef.current.applyVideoConstraints({
+      await track.applyConstraints({
         advanced: [{ torch: nextState } as any],
       });
       setIsTorchOn(nextState);
@@ -602,9 +821,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const handleTapToFocus = async (e: React.MouseEvent<HTMLDivElement>) => {
     if (!isScanning || !viewportRef.current) return;
     const rect = viewportRef.current.getBoundingClientRect();
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+
     setFocusRipple({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: localX,
+      y: localY,
       key: Date.now(),
     });
     setTimeout(() => {
@@ -614,16 +836,26 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     const track = getActiveVideoTrack();
     if (!track) return;
     const caps = track.getCapabilities?.() as any;
-    if (!caps?.focusMode) return;
+    if (!caps?.focusMode && !caps?.pointsOfInterest) return;
+
+    const nx = Math.min(1, Math.max(0, localX / Math.max(1, rect.width)));
+    const ny = Math.min(1, Math.max(0, localY / Math.max(1, rect.height)));
 
     try {
-      if (caps.focusMode.includes('single-shot')) {
-        await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' } as any] });
+      const focusStep: Record<string, unknown> = {};
+      if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('single-shot')) {
+        focusStep.focusMode = 'single-shot';
       }
-      if (caps.focusMode.includes('continuous')) {
+      if (caps?.pointsOfInterest) {
+        focusStep.pointsOfInterest = [{ x: nx, y: ny }];
+      }
+      if (Object.keys(focusStep).length > 0) {
+        await track.applyConstraints({ advanced: [focusStep as any] });
+      }
+      if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous')) {
         setTimeout(() => {
           track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] }).catch(() => {});
-        }, 300);
+        }, 320);
       }
     } catch {
       // Ignore if lens ignores manual focus trigger
@@ -734,21 +966,47 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setIsProcessingFile(true);
     let fileScanner: Html5Qrcode | null = null;
     try {
-      const tempId = 'file-scan-temp-elem';
-      let tempDiv = document.getElementById(tempId);
-      if (!tempDiv) {
-        tempDiv = document.createElement('div');
-        tempDiv.id = tempId;
-        tempDiv.style.display = 'none';
-        document.body.appendChild(tempDiv);
+      let decoded: string | null = null;
+
+      // Try native hardware BarcodeDetector first (handles high-res photos quickly)
+      if (typeof window !== 'undefined' && 'BarcodeDetector' in window && typeof createImageBitmap === 'function') {
+        try {
+          const DetectorCtor = (window as unknown as { BarcodeDetector: any }).BarcodeDetector;
+          const detector = new DetectorCtor({
+            formats: [...NATIVE_QR_FORMATS, ...NATIVE_1D_FORMATS],
+          });
+          const bitmap = await createImageBitmap(file);
+          try {
+            const found: Array<{ rawValue?: string }> = await detector.detect(bitmap);
+            const first = found?.find((b) => b.rawValue && b.rawValue.trim().length > 0);
+            if (first?.rawValue) {
+              decoded = first.rawValue;
+            }
+          } finally {
+            bitmap.close?.();
+          }
+        } catch {
+          // Fall through to Html5Qrcode.scanFile
+        }
       }
 
-      fileScanner = new Html5Qrcode(tempId, false);
-      const result = await fileScanner.scanFile(file, false);
+      if (!decoded) {
+        const tempId = 'file-scan-temp-elem';
+        let tempDiv = document.getElementById(tempId);
+        if (!tempDiv) {
+          tempDiv = document.createElement('div');
+          tempDiv.id = tempId;
+          tempDiv.style.display = 'none';
+          document.body.appendChild(tempDiv);
+        }
 
-      if (result) {
+        fileScanner = new Html5Qrcode(tempId, false);
+        decoded = await fileScanner.scanFile(file, false);
+      }
+
+      if (decoded) {
         resetCooldownForNextScan();
-        await handleBarcodeDetected(result);
+        await handleBarcodeDetected(decoded);
       }
     } catch (err: any) {
       console.warn('File scan error:', err);
@@ -954,7 +1212,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           onClick={handleTapToFocus}
           className={`relative bg-black flex flex-col items-center justify-center ${cameraHeightClass} transition-[height] duration-200 overflow-hidden shrink-0 cursor-crosshair`}
         >
-          <div id={containerId} className="w-full h-full" />
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            autoPlay
+            className="w-full h-full object-cover"
+          />
 
           {/* Crisp Non-Blocking Target Reticle + Laser Line */}
           {isScanning && !cameraError && (
