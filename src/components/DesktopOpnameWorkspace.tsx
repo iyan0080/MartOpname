@@ -148,39 +148,42 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     | null
   >(null);
 
-  // Sync box & loose pcs when activeItem changes
+  const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
+  const isAdditiveStock = Boolean(activeItem && (activeItem.quantity || 0) > 0);
+
+  // Sync box & loose pcs to 0 when activeItem changes or after the same item is saved/updated
   useEffect(() => {
     setHasEditedCalc(false);
     setPendingNextTarget(null);
     if (activeItem) {
       setJmlBox(0);
-      setIsiPerBox(getDefaultIsiPerBox(activeItem));
-      setEcerLepas(Math.max(0, activeItem.quantity || 0));
+      setIsiPerBox(
+        activeItem.isiPerDus && activeItem.isiPerDus > 0
+          ? Math.max(1, Math.round(activeItem.isiPerDus))
+          : getDefaultIsiPerBox(activeItem)
+      );
+      setEcerLepas(0);
     } else {
       setJmlBox(0);
       setIsiPerBox(24);
       setEcerLepas(0);
     }
-  }, [activeItem?.id]);
-
-  // Keep loose eceran synced if user tapped +1 / -1 directly on the active item's row
-  useEffect(() => {
-    if (activeItem && jmlBox === 0) {
-      setEcerLepas(Math.max(0, activeItem.quantity || 0));
-    }
-  }, [activeItem?.quantity]);
+  }, [activeItem?.id, activeItem?.updatedAt]);
 
   const safeBox = Math.max(0, jmlBox);
   const safeIsi = Math.max(1, isiPerBox);
   const safeEcer = Math.max(0, ecerLepas);
   const totalCalculated = safeBox * safeIsi + safeEcer;
+  const projectedFinalTotal = isAdditiveStock
+    ? (activeItem?.quantity || 0) + totalCalculated
+    : totalCalculated;
   const activeSystemQty = activeItem?.quantitySystem || 0;
-  const activeDiff = totalCalculated - activeSystemQty;
+  const activeDiff = projectedFinalTotal - activeSystemQty;
   const activeSatuan = activeItem?.satuan || 'pcs';
   const hasUnsavedCalc = Boolean(
     activeItem &&
       hasEditedCalc &&
-      (totalCalculated !== (activeItem.quantity || 0) || safeBox > 0)
+      (totalCalculated > 0 || safeBox > 0)
   );
 
   const saveCurrentActiveOnly = async (): Promise<boolean> => {
@@ -196,6 +199,8 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     if (ok) {
       setHasEditedCalc(false);
       setPendingNextTarget(null);
+      setJmlBox(0);
+      setEcerLepas(0);
     }
     return ok;
   };
@@ -220,8 +225,12 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     setPendingNextTarget(null);
     onSelectCountingItem(item.id);
     setJmlBox(0);
-    setIsiPerBox(getDefaultIsiPerBox(item));
-    setEcerLepas(Math.max(0, item.quantity || 0));
+    setIsiPerBox(
+      item.isiPerDus && item.isiPerDus > 0
+        ? Math.max(1, Math.round(item.isiPerDus))
+        : getDefaultIsiPerBox(item)
+    );
+    setEcerLepas(0);
   };
 
   const selectItemIntoStation = (item: InventoryItem) => {
@@ -408,6 +417,11 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
               <h3 className="text-xs font-bold text-[#131b2e] dark:text-white">
                 Kalkulator Fisik: Box Dus &amp; Eceran Rak
               </h3>
+              {isAdditiveStock && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                  + Tambah Stok ({cleanActiveUser})
+                </span>
+              )}
               {hasUnsavedCalc && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
                   Belum Disimpan
@@ -625,9 +639,15 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   <span className="font-mono text-[#434655] dark:text-slate-400">
                     ({safeBox} × {safeIsi}) + {safeEcer} ={' '}
                   </span>
-                  <span className="font-mono font-extrabold text-sm text-[#004ac6] dark:text-blue-400 tabular-nums">
-                    {totalCalculated} {activeSatuan}
-                  </span>
+                  {isAdditiveStock && activeItem ? (
+                    <span className="font-mono font-extrabold text-sm text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      +{totalCalculated} → {projectedFinalTotal} {activeSatuan}
+                    </span>
+                  ) : (
+                    <span className="font-mono font-extrabold text-sm text-[#004ac6] dark:text-blue-400 tabular-nums">
+                      {totalCalculated} {activeSatuan}
+                    </span>
+                  )}
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold ${
@@ -651,7 +671,11 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                 type="button"
                 disabled={isSavingActive}
                 onClick={handleSaveAndNext}
-                className="w-full h-10 bg-[#004ac6] hover:bg-[#003ea8] dark:bg-blue-600 dark:hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 shadow-xs active:scale-[0.98] transition-all"
+                className={`w-full h-10 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 shadow-xs active:scale-[0.98] transition-all ${
+                  isAdditiveStock
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-[#004ac6] hover:bg-[#003ea8] dark:bg-blue-600 dark:hover:bg-blue-700'
+                }`}
               >
                 {isSavingActive ? (
                   <>
@@ -661,7 +685,11 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Simpan &amp; Lanjut Item Berikutnya</span>
+                    <span>
+                      {isAdditiveStock
+                        ? `Tambah (+${totalCalculated} → ${projectedFinalTotal} ${activeSatuan}) & Lanjut`
+                        : 'Simpan & Lanjut Item Berikutnya'}
+                    </span>
                   </>
                 )}
               </button>

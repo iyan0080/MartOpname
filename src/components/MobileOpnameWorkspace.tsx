@@ -197,14 +197,24 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     Boolean(item && (item.quantity || 0) > 0);
   const isAdditiveStock = hasExistingStock(activeItem);
 
-  // Sync box/pack/ecer inputs when activeItem changes or saved isiPerDus/isiPerPack updates from Cloud
+  const prevActiveUpdatedAtRef = useRef<string | null>(null);
+
+  // Sync box/pack/ecer inputs when activeItem changes or when the same item is saved/updated
   useEffect(() => {
     const nextId = activeItem?.id ?? null;
+    const nextUpdatedAt = activeItem?.updatedAt ?? null;
     const idChanged = prevActiveItemIdRef.current !== nextId;
+    const updatedAfterSave =
+      !idChanged &&
+      nextId !== null &&
+      prevActiveUpdatedAtRef.current !== null &&
+      nextUpdatedAt !== prevActiveUpdatedAtRef.current;
+
     prevActiveItemIdRef.current = nextId;
+    prevActiveUpdatedAtRef.current = nextUpdatedAt;
 
     if (activeItem) {
-      if (idChanged) {
+      if (idChanged || updatedAfterSave) {
         isiPackTouchedRef.current = false;
         setHasEditedCalc(false);
         setPendingNextTarget(null);
@@ -235,7 +245,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
       setIsiPerPack(10);
       setEcerLepas(0);
     }
-  }, [activeItem?.id, activeItem?.isiPerDus, activeItem?.isiPerPack, cleanActiveUser]);
+  }, [activeItem?.id, activeItem?.updatedAt, activeItem?.isiPerDus, activeItem?.isiPerPack, cleanActiveUser]);
 
   // Keep input at 0 when in additive mode and unedited so external +1/-1 updates never get doubled
   useEffect(() => {

@@ -612,6 +612,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setActiveItemSync(null);
       setHasEditedCalcSync(false);
       setPendingUnsavedAction(null);
+      setDusCount('');
+      setPackCount('');
+      setPcsExtra('');
+      setManualCalcQty('');
       setZoomRange(null);
       setZoomLevel(1);
       setHasTorch(false);
@@ -1140,6 +1144,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         setLastResultBadge(isAdditiveStockMode ? `+${calculatedTotal} Ditambahkan` : 'Tersimpan');
         setScanStatus('success');
         setHasEditedCalcSync(false);
+        setDusCount('');
+        setPackCount('');
+        setPcsExtra('');
+        setManualCalcQty('');
         setActiveItemSync(null);
         resetCooldownForNextScan();
         return true;
@@ -1742,11 +1750,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHasEditedCalcSync(true);
+                      setHasEditedCalcSync(false);
                       setDusCount('');
                       setPackCount('');
                       setPcsExtra('');
-                      setManualCalcQty(0);
+                      setManualCalcQty('');
                     }}
                     className="px-2 py-1 text-[11px] text-slate-500 hover:text-red-600 rounded flex items-center gap-0.5 cursor-pointer"
                     title="Reset hitungan ke 0"
@@ -1789,6 +1797,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       onClick={() => {
                         setHasEditedCalcSync(false);
                         setPendingUnsavedAction(null);
+                        setDusCount('');
+                        setPackCount('');
+                        setPcsExtra('');
+                        setManualCalcQty('');
                         setActiveItemSync(null);
                         setScanStatus('idle');
                         resetCooldownForNextScan();
@@ -1852,7 +1864,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setActiveItemSync(lastScannedItem)}
+                      onClick={() => {
+                        setHasEditedCalcSync(false);
+                        setDusCount('');
+                        setPackCount('');
+                        setPcsExtra('');
+                        setManualCalcQty('');
+                        setActiveItemSync(lastScannedItem);
+                      }}
                       className="px-2.5 py-1 text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 rounded-md flex items-center gap-1 shadow-xs cursor-pointer"
                     >
                       <Calculator className="w-3.5 h-3.5" /> Hitung Kuantitas

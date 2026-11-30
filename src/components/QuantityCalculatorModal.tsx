@@ -57,8 +57,8 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
   const [savedIsiPerPack, setSavedIsiPerPack] = useState<number | undefined>(undefined);
 
   // Grid / Shelf counter state (baris x kedalaman/tumpukan + sisa)
-  const [gridFacing, setGridFacing] = useState<number | ''>(4);
-  const [gridDepth, setGridDepth] = useState<number | ''>(6);
+  const [gridFacing, setGridFacing] = useState<number | ''>(0);
+  const [gridDepth, setGridDepth] = useState<number | ''>(0);
   const [gridExtra, setGridExtra] = useState<number | ''>(0);
 
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
@@ -119,6 +119,19 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     );
 
   useEffect(() => {
+    if (!isOpen) {
+      setDisplayExp('0');
+      setCalcResult(0);
+      setCalcHistory([]);
+      setBoxCount(1);
+      setPackCount(1);
+      setGridFacing(0);
+      setGridDepth(0);
+      setGridExtra(0);
+      setCalcMode('standard');
+      setSelectionError(null);
+      return;
+    }
     if (targetItem) {
       setSelectedItemId(targetItem.id);
       const additiveInit = isItemAdditiveForUser(targetItem);
@@ -149,8 +162,12 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
       setItemsPerPack('');
       setSavedIsiPerPack(undefined);
     }
+    setCalcHistory([]);
     setBoxCount(1);
     setPackCount(1);
+    setGridFacing(0);
+    setGridDepth(0);
+    setGridExtra(0);
     setCalcMode('standard');
     setSelectionError(null);
   }, [targetItem, isOpen, cleanActiveUser, disableAdditiveInit]);
@@ -291,6 +308,12 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
 
     if (onSelectResult) {
       onSelectResult(calcResult, resolvedIsi, resolvedIsiPack);
+      setDisplayExp('0');
+      setCalcResult(0);
+      setGridFacing(0);
+      setGridDepth(0);
+      setGridExtra(0);
+      setCalcHistory([]);
       onClose();
       return;
     }
@@ -317,6 +340,12 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
     setIsApplying(false);
 
     if (success) {
+      setDisplayExp('0');
+      setCalcResult(0);
+      setGridFacing(0);
+      setGridDepth(0);
+      setGridExtra(0);
+      setCalcHistory([]);
       onClose();
     }
   };
