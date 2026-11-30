@@ -44,15 +44,12 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [keterangan, setKeterangan] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editQtyMode, setEditQtyMode] = useState<'add' | 'set'>('add');
   const [isCalcOpen, setIsCalcOpen] = useState(false);
 
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
-  const isDifferentUserEdit = Boolean(
-    initialData &&
-      (initialData.quantity || 0) > 0 &&
-      initialData.lastUpdatedBy &&
-      initialData.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
-  );
+  const hasExistingStockEdit = Boolean(initialData && (initialData.quantity || 0) > 0);
+  const isAdditiveField = hasExistingStockEdit && editQtyMode === 'add';
 
   // Check real-time duplicate SKU
   const duplicateSkuItem = useMemo(() => {
@@ -103,6 +100,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setIsiPerPack(initialData.isiPerPack && initialData.isiPerPack > 0 ? initialData.isiPerPack : '');
       setQuantity(initialData.quantity !== undefined ? initialData.quantity : 0);
       setAddStockQty(0);
+      setEditQtyMode('add');
       setQuantitySystem(initialData.quantitySystem !== undefined ? initialData.quantitySystem : 0);
       setHargaModal(initialData.hargaModal !== undefined ? initialData.hargaModal : 0);
       setHargaJual(initialData.hargaJual !== undefined ? initialData.hargaJual : 0);
@@ -122,6 +120,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setIsiPerPack('');
       setQuantity(1);
       setAddStockQty(0);
+      setEditQtyMode('add');
       setQuantitySystem(1);
       setHargaModal(0);
       setHargaJual(0);
@@ -135,7 +134,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   if (!isOpen) return null;
 
   const numAddQty = typeof addStockQty === 'number' ? Math.max(0, addStockQty) : 0;
-  const numQty = isDifferentUserEdit
+  const numQty = isAdditiveField
     ? (initialData?.quantity || 0) + numAddQty
     : typeof quantity === 'number'
     ? quantity
@@ -184,8 +183,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       satuan: satuan.trim() || 'pcs',
       ...(validIsiPerDus !== undefined ? { isiPerDus: validIsiPerDus } : {}),
       ...(validIsiPerPack !== undefined ? { isiPerPack: validIsiPerPack } : {}),
-      quantity: isDifferentUserEdit ? Math.max(0, initialData?.quantity || 0) : Math.max(0, numQty),
-      ...(isDifferentUserEdit && numAddQty > 0 ? { addedQuantity: numAddQty } : {}),
+      quantity: isAdditiveField ? Math.max(0, initialData?.quantity || 0) : Math.max(0, numQty),
+      ...(isAdditiveField && numAddQty > 0 ? { addedQuantity: numAddQty } : {}),
       quantitySystem: Math.max(0, numSysQty),
       stokAwal: Math.max(0, numSysQty),
       stokMinimum: Math.max(0, numMinStok),
@@ -444,21 +443,40 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Quantity Fisik with Calculator Action */}
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {isDifferentUserEdit
+                    {isAdditiveField
                       ? `Tambah Stok (+) oleh ${cleanActiveUser}`
                       : `Stok Fisik Opname (${satuan})`}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsCalcOpen(true)}
-                    className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 flex items-center gap-1"
-                  >
-                    <Calculator className="w-3 h-3" /> Hitung Dus/Rak
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {hasExistingStockEdit && initialData && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isAdditiveField) {
+                            setEditQtyMode('set');
+                            setQuantity(initialData.quantity || 0);
+                          } else {
+                            setEditQtyMode('add');
+                            setAddStockQty(0);
+                          }
+                        }}
+                        className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 hover:underline"
+                      >
+                        {isAdditiveField ? 'Koreksi Total' : 'Mode + Tambah'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsCalcOpen(true)}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 flex items-center gap-1"
+                    >
+                      <Calculator className="w-3 h-3" /> Hitung Dus/Rak
+                    </button>
+                  </div>
                 </div>
-                {isDifferentUserEdit && initialData ? (
+                {isAdditiveField && initialData ? (
                   <div className="space-y-1.5">
                     <div className="flex gap-1.5 items-center">
                       <div className="px-2.5 py-2 text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 shrink-0">
@@ -482,7 +500,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                       </button>
                     </div>
                     <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
-                      Stok {initialData.lastUpdatedBy}: <strong>{initialData.quantity}</strong> · Total akhir:{' '}
+                      Stok saat ini{initialData.lastUpdatedBy ? ` (${initialData.lastUpdatedBy})` : ''}:{' '}
+                      <strong>{initialData.quantity}</strong> · Total akhir:{' '}
                       <strong className="font-mono">{numQty} {satuan}</strong>
                     </p>
                   </div>
@@ -649,7 +668,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           initialData
             ? {
                 ...initialData,
-                quantity: isDifferentUserEdit ? numAddQty : numQty,
+                quantity: isAdditiveField ? numAddQty : numQty,
                 ...(typeof isiPerDus === 'number' && isiPerDus > 0 ? { isiPerDus } : {}),
                 ...(typeof isiPerPack === 'number' && isiPerPack > 0 ? { isiPerPack } : {}),
               }
@@ -670,7 +689,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               }
         }
         onSelectResult={(res, resIsi, resIsiPack) => {
-          if (isDifferentUserEdit) {
+          if (isAdditiveField) {
             setAddStockQty(res);
           } else {
             setQuantity(res);
@@ -684,7 +703,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           setIsCalcOpen(false);
         }}
         onApplyQuantity={async (_id, resQty, _notes, resIsi, resIsiPack) => {
-          if (isDifferentUserEdit) {
+          if (isAdditiveField) {
             setAddStockQty(resQty);
           } else {
             setQuantity(resQty);

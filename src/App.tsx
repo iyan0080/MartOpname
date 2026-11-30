@@ -1026,8 +1026,9 @@ export default function App() {
         const qtyChanged = explicitAddedQty > 0 || newQty !== prevQty;
         const cleanUser = (activeUser || 'Petugas').trim().toUpperCase();
         const existingLastUser = (existing?.lastUpdatedBy || '').trim().toUpperCase();
-        const isDifferentUserQtyChange =
-          qtyChanged && prevQty > 0 && Boolean(existingLastUser) && existingLastUser !== cleanUser;
+        const isAdditiveQtyChange =
+          explicitAddedQty > 0 ||
+          (qtyChanged && prevQty > 0 && Boolean(existingLastUser) && existingLastUser !== cleanUser);
 
         const resolvedIsiPerDus =
           itemData.isiPerDus !== undefined && Number(itemData.isiPerDus) > 0
@@ -1044,7 +1045,7 @@ export default function App() {
           if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && existingLastUser) {
             nextUserCounts[existingLastUser] = prevQty;
           }
-          if (isDifferentUserQtyChange) {
+          if (isAdditiveQtyChange) {
             const addedByUser = explicitAddedQty > 0 ? explicitAddedQty : Math.max(0, newQty);
             const finalTotal = prevQty + addedByUser;
             nextUserCounts[cleanUser] = (nextUserCounts[cleanUser] || 0) + addedByUser;
@@ -1408,11 +1409,7 @@ export default function App() {
       const targetLastUser = (target.lastUpdatedBy || '').trim().toUpperCase();
       const prevQty = Math.max(0, target.quantity || 0);
 
-      const isDifferentUserWithStock =
-        prevQty > 0 && Boolean(targetLastUser) && targetLastUser !== cleanUser;
-
-      const resolvedMode: 'add' | 'set' =
-        quantityMode || (isDifferentUserWithStock ? 'add' : 'set');
+      const resolvedMode: 'add' | 'set' = quantityMode || 'add';
 
       const safeInput = Math.max(0, Math.round(Number(inputQuantity) || 0));
       const optimisticNewQty =

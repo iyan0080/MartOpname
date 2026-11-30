@@ -115,9 +115,7 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
       !onSelectResult &&
         !disableAdditiveInit &&
         item &&
-        (item.quantity || 0) > 0 &&
-        item.lastUpdatedBy &&
-        item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
+        (item.quantity || 0) > 0
     );
 
   useEffect(() => {
@@ -450,7 +448,8 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
               </h3>
               {isAdditiveMode && (
                 <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium mt-0.5">
-                  Input Anda ditambahkan ke stok {selectedItemObj.lastUpdatedBy} ({selectedItemObj.quantity} pcs) → Total:{' '}
+                  Input Anda ditambahkan ke stok saat ini ({selectedItemObj.quantity} pcs
+                  {selectedItemObj.lastUpdatedBy ? ` · ${selectedItemObj.lastUpdatedBy}` : ''}) → Total:{' '}
                   <strong className="font-mono">{projectedTotal} pcs</strong>
                 </p>
               )}

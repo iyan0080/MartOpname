@@ -27,6 +27,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   onSaveAdjust,
 }) => {
   const [qty, setQty] = useState<number>(0);
+  const [adjustMode, setAdjustMode] = useState<'add' | 'set'>('add');
   const [notes, setNotes] = useState('');
   const [isiPerDus, setIsiPerDus] = useState<number | undefined>(undefined);
   const [isiPerPack, setIsiPerPack] = useState<number | undefined>(undefined);
@@ -36,25 +37,18 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
 
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
-  const isDifferentUserWithStock = Boolean(
-    item &&
-      (item.quantity || 0) > 0 &&
-      item.lastUpdatedBy &&
-      item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
-  );
+  const hasExistingStock = Boolean(item && (item.quantity || 0) > 0);
+  const isAdditiveActive = hasExistingStock && adjustMode === 'add';
 
   useEffect(() => {
     if (item) {
-      const diffUser =
-        (item.quantity || 0) > 0 &&
-        Boolean(item.lastUpdatedBy) &&
-        item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser;
-      setQty(diffUser ? 0 : item.quantity);
+      setAdjustMode('add');
+      setQty(0);
       setNotes(item.keterangan || '');
       setIsiPerDus(item.isiPerDus && item.isiPerDus > 0 ? item.isiPerDus : undefined);
       setIsiPerPack(item.isiPerPack && item.isiPerPack > 0 ? item.isiPerPack : undefined);
     }
-  }, [item, isOpen, cleanActiveUser]);
+  }, [item, isOpen]);
 
   useEffect(() => {
     if (!isOpen || isCalcModalOpen) return;
@@ -71,7 +65,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   if (!isOpen || !item) return null;
 
   const currentSysQty = item.quantitySystem || 0;
-  const finalQty = isDifferentUserWithStock ? (item.quantity || 0) + qty : qty;
+  const finalQty = isAdditiveActive ? (item.quantity || 0) + qty : qty;
   const selisih = finalQty - currentSysQty;
   const modalPerUnit = item.hargaModal || 0;
   const totalModalBarang = finalQty * modalPerUnit;
@@ -85,7 +79,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
       notes,
       isiPerDus,
       isiPerPack,
-      isDifferentUserWithStock ? 'add' : 'set'
+      hasExistingStock ? adjustMode : 'add'
     );
     setIsSubmitting(false);
     if (success) {
@@ -143,24 +137,57 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
             {/* Quick Counter Buttons + Calculator Trigger */}
             <div>
-              {isDifferentUserWithStock && (
-                <div className="mb-3 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+              {hasExistingStock && (
+                <div
+                  className={`mb-3 p-2.5 rounded-lg border text-xs space-y-1 ${
+                    isAdditiveActive
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">+ Mode Tambah Stok ({cleanActiveUser})</span>
-                    <span className="font-mono font-bold">
-                      Stok {item.lastUpdatedBy}: {item.quantity} pcs
+                    <span className="font-bold">
+                      {isAdditiveActive
+                        ? `+ Mode Tambah Stok (${cleanActiveUser})`
+                        : `Mode Koreksi Total (${cleanActiveUser})`}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isAdditiveActive) {
+                          setAdjustMode('set');
+                          setQty(item.quantity || 0);
+                        } else {
+                          setAdjustMode('add');
+                          setQty(0);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded text-[10px] font-bold bg-white/80 dark:bg-slate-800 border border-current/20 hover:opacity-80 transition-opacity"
+                    >
+                      {isAdditiveActive ? 'Koreksi Total' : 'Mode + Tambah'}
+                    </button>
                   </div>
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                    Jumlah yang Anda masukkan akan <strong>ditambahkan</strong> ke stok sebelumnya ({item.quantity} + {qty} ={' '}
-                    <strong className="font-mono">{finalQty} pcs</strong>).
+                  <p className="text-[11px] opacity-90">
+                    {isAdditiveActive ? (
+                      <>
+                        Stok saat ini{item.lastUpdatedBy ? ` (${item.lastUpdatedBy})` : ''}:{' '}
+                        <strong className="font-mono">{item.quantity} pcs</strong>. Input akan{' '}
+                        <strong>ditambahkan</strong> ({item.quantity} + {qty} ={' '}
+                        <strong className="font-mono">{finalQty} pcs</strong>).
+                      </>
+                    ) : (
+                      <>
+                        Mengganti total stok saat ini ({item.quantity} pcs) menjadi{' '}
+                        <strong className="font-mono">{qty} pcs</strong>.
+                      </>
+                    )}
                   </p>
                 </div>
               )}
 
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {isDifferentUserWithStock
+                  {isAdditiveActive
                     ? `Tambahan Stok Fisik oleh ${cleanActiveUser}:`
                     : 'Stok Fisik Terhitung Saat Ini:'}
                 </label>
@@ -218,7 +245,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 >
                   +10
                 </button>
-                {isDifferentUserWithStock ? (
+                {isAdditiveActive ? (
                   <button
                     type="button"
                     onClick={() => setQty(0)}
@@ -240,10 +267,10 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
             {/* Modal & Discrepancy Card */}
             <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
-              {isDifferentUserWithStock && (
+              {isAdditiveActive && (
                 <>
                   <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>Stok Sebelumnya ({item.lastUpdatedBy}):</span>
+                    <span>Stok Saat Ini{item.lastUpdatedBy ? ` (${item.lastUpdatedBy})` : ''}:</span>
                     <span className="font-mono font-semibold">{item.quantity} pcs</span>
                   </div>
                   <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
@@ -314,13 +341,13 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 disabled={isSubmitting}
                 onClick={handleApply}
                 className={`px-5 py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors ${
-                  isDifferentUserWithStock ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
+                  isAdditiveActive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
                 }`}
               >
                 <Check className="w-4 h-4" />
                 {isSubmitting
                   ? 'Menyimpan ke Cloud...'
-                  : isDifferentUserWithStock
+                  : isAdditiveActive
                   ? `Tambah & Simpan (+${qty} → ${finalQty} pcs)`
                   : 'Simpan ke Cloud'}
               </button>

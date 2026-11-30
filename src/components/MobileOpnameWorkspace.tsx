@@ -193,14 +193,9 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   >(null);
 
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
-  const isItemAdditiveForUser = (item: InventoryItem | null | undefined): boolean =>
-    Boolean(
-      item &&
-        (item.quantity || 0) > 0 &&
-        item.lastUpdatedBy &&
-        item.lastUpdatedBy.trim().toUpperCase() !== cleanActiveUser
-    );
-  const isDifferentUserWithStock = isItemAdditiveForUser(activeItem);
+  const hasExistingStock = (item: InventoryItem | null | undefined): boolean =>
+    Boolean(item && (item.quantity || 0) > 0);
+  const isAdditiveStock = hasExistingStock(activeItem);
 
   // Sync box/pack/ecer inputs when activeItem changes or saved isiPerDus/isiPerPack updates from Cloud
   useEffect(() => {
@@ -217,7 +212,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
         setIsiPerBox(getDefaultIsiPerBox(activeItem));
         setJmlPack(0);
         setIsiPerPack(getDefaultIsiPerPack(activeItem));
-        setEcerLepas(isItemAdditiveForUser(activeItem) ? 0 : Math.max(0, activeItem.quantity || 0));
+        setEcerLepas(0);
       } else {
         if (activeItem.isiPerDus && activeItem.isiPerDus > 0) {
           setIsiPerBox((prev) =>
@@ -242,17 +237,13 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     }
   }, [activeItem?.id, activeItem?.isiPerDus, activeItem?.isiPerPack, cleanActiveUser]);
 
-  // Keep loose eceran synced if user tapped +1 / -1 directly on a mobile card (only when editing same user's stock)
+  // Keep input at 0 when in additive mode and unedited so external +1/-1 updates never get doubled
   useEffect(() => {
     if (!activeItem) return;
-    if (isDifferentUserWithStock) {
-      if (!hasEditedCalc && jmlBox === 0 && jmlPack === 0) {
-        setEcerLepas(0);
-      }
-    } else if (jmlBox === 0 && jmlPack === 0) {
-      setEcerLepas(Math.max(0, activeItem.quantity || 0));
+    if (!hasEditedCalc && jmlBox === 0 && jmlPack === 0) {
+      setEcerLepas(0);
     }
-  }, [activeItem?.quantity, activeItem?.lastUpdatedBy, isDifferentUserWithStock]);
+  }, [activeItem?.quantity, isAdditiveStock, hasEditedCalc, jmlBox, jmlPack]);
 
   // KPI derived values
   const totalItemsCount = stats?.totalItems ?? items.length;
@@ -276,7 +267,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
       : getDefaultIsiPerPack(activeItem);
   const safeEcer = Math.max(0, ecerLepas);
   const totalCalculated = safeBox * safeIsi + safePack * safeIsiPack + safeEcer;
-  const projectedFinalTotal = isDifferentUserWithStock
+  const projectedFinalTotal = isAdditiveStock
     ? (activeItem?.quantity || 0) + totalCalculated
     : totalCalculated;
   const activeSystemQty = activeItem?.quantitySystem || 0;
@@ -285,9 +276,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   const hasUnsavedCalc = Boolean(
     activeItem &&
       hasEditedCalc &&
-      (isDifferentUserWithStock
-        ? totalCalculated > 0 || safeBox > 0 || safePack > 0
-        : totalCalculated !== (activeItem.quantity || 0) || safeBox > 0 || safePack > 0)
+      (totalCalculated > 0 || safeBox > 0 || safePack > 0)
   );
 
   const applyFocusCountingCard = (item: InventoryItem) => {
@@ -299,7 +288,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     setIsiPerBox(getDefaultIsiPerBox(item));
     setJmlPack(0);
     setIsiPerPack(getDefaultIsiPerPack(item));
-    setEcerLepas(isItemAdditiveForUser(item) ? 0 : Math.max(0, item.quantity || 0));
+    setEcerLepas(0);
     if (countingCardRef.current) {
       countingCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -358,12 +347,15 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
       note,
       safeIsi,
       isiPackToSave,
-      isDifferentUserWithStock ? 'add' : 'set'
+      'add'
     );
     setIsSavingActive(false);
     if (ok) {
       setHasEditedCalc(false);
       setPendingNextTarget(null);
+      setJmlBox(0);
+      setJmlPack(0);
+      setEcerLepas(0);
     }
     return ok;
   };
@@ -702,7 +694,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
             <h2 className="text-sm font-bold text-[#131b2e] dark:text-white">
               Kalkulator Box &amp; Eceran
             </h2>
-            {isDifferentUserWithStock && (
+            {isAdditiveStock && (
               <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
                 + Tambah Stok ({cleanActiveUser})
               </span>
@@ -859,9 +851,11 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                   {activeItem.barcode ? `Barcode: ${activeItem.barcode}` : 'Tanpa barcode'} · Terhitung: {activeItem.quantity} {activeSatuan}
                   {activeItem.lastUpdatedBy && activeItem.quantity > 0 ? ` (${activeItem.lastUpdatedBy})` : ''}
                 </p>
-                {isDifferentUserWithStock && (
+                {isAdditiveStock && (
                   <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold mt-1">
-                    Stok {activeItem.lastUpdatedBy}: {activeItem.quantity} + Input {cleanActiveUser}: +{totalCalculated} = {projectedFinalTotal} {activeSatuan}
+                    Stok Saat Ini{activeItem.lastUpdatedBy ? ` (${activeItem.lastUpdatedBy})` : ''}:{' '}
+                    {activeItem.quantity} + Input {cleanActiveUser}: +{totalCalculated} = {projectedFinalTotal}{' '}
+                    {activeSatuan}
                   </p>
                 )}
               </div>
@@ -1126,20 +1120,20 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
             <div className="flex items-center justify-between gap-2 bg-[#eaedff] dark:bg-slate-800 p-2.5 rounded-lg">
               <div className="min-w-0">
                 <div className="text-[11px] font-mono text-[#434655] dark:text-slate-400">
-                  {isDifferentUserWithStock ? `Tambahan ${cleanActiveUser}: ` : 'Formula: '}
+                  {isAdditiveStock ? `Tambahan ${cleanActiveUser}: ` : 'Formula: '}
                   <span className="font-bold text-[#131b2e] dark:text-white">
                     {safePack > 0
                       ? `(${safeBox} × ${safeIsi}) + (${safePack} × ${safeIsiPack}) + ${safeEcer}`
                       : `(${safeBox} × ${safeIsi}) + ${safeEcer}`}
                   </span>
-                  {isDifferentUserWithStock && (
+                  {isAdditiveStock && (
                     <span className="text-emerald-700 dark:text-emerald-400 font-bold">
                       {' '}= +{totalCalculated}
                     </span>
                   )}
                 </div>
                 <div className="text-xs font-bold text-[#131b2e] dark:text-white mt-0.5">
-                  {isDifferentUserWithStock ? (
+                  {isAdditiveStock ? (
                     <>
                       Total Akhir ({activeItem.quantity}+{totalCalculated}):{' '}
                       <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 text-sm tabular-nums">
@@ -1181,7 +1175,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
               disabled={isSavingActive}
               onClick={handleSaveAndNext}
               className={`w-full h-11 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition-all ${
-                isDifferentUserWithStock
+                isAdditiveStock
                   ? 'bg-emerald-600 hover:bg-emerald-700'
                   : 'bg-[#004ac6] hover:bg-[#003ea8] dark:bg-blue-600 dark:hover:bg-blue-700'
               }`}
@@ -1195,7 +1189,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                 <>
                   <CheckCircle2 className="w-4 h-4" />
                   <span>
-                    {isDifferentUserWithStock
+                    {isAdditiveStock
                       ? `Tambah (+${totalCalculated} → ${projectedFinalTotal} ${activeSatuan}) & Lanjut`
                       : 'Simpan & Lanjut Item Berikutnya'}
                   </span>
