@@ -72,6 +72,9 @@ interface DesktopDashboardWorkspaceProps {
   activeUsersCount: number;
   isCloudConnected: boolean;
   cloudSyncStatus: 'synced' | 'saving' | 'error';
+  cloudQuotaExceeded?: boolean;
+  isUsingCachedFallback?: boolean;
+  quotaUpgradeUrl?: string;
   logs: ScanAuditLog[];
   themeMode: ThemeMode;
   isDark: boolean;
@@ -137,6 +140,9 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
   activeUsersCount,
   isCloudConnected,
   cloudSyncStatus,
+  cloudQuotaExceeded = false,
+  isUsingCachedFallback = false,
+  quotaUpgradeUrl,
   logs,
   themeMode,
   isDark,
@@ -565,6 +571,45 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
 
         {/* MAIN CONTENT VIEWPORT */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto px-4 lg:px-5 py-4 gap-3.5 bg-[#faf8ff] dark:bg-slate-950">
+          {cloudQuotaExceeded && (
+            <div className="shrink-0 p-3 rounded-xl border border-amber-300 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-bold">
+                    Kuota Baca Harian Firebase Habis — Data Barang di Cloud Tetap Aman
+                  </p>
+                  <p className="text-[11px] text-amber-900 dark:text-amber-200 mt-0.5">
+                    Batas pembacaan gratis harian Firestore tercapai dan akan reset otomatis besok.
+                    {isUsingCachedFallback && items.length > 0
+                      ? ` Menampilkan ${items.length.toLocaleString('id-ID')} barang dari cadangan lokal (read-only preview).`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0 text-[11px] font-semibold">
+                {quotaUpgradeUrl && (
+                  <a
+                    href={quotaUpgradeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-amber-200/80 dark:bg-amber-900/70 text-amber-950 dark:text-amber-100 hover:opacity-90"
+                  >
+                    Buka Konsol Firebase
+                  </a>
+                )}
+                <a
+                  href="https://firebase.google.com/pricing#cloud-firestore"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-amber-900 dark:text-amber-200 hover:opacity-80"
+                >
+                  Info Kuota Spark
+                </a>
+              </div>
+            </div>
+          )}
+
           {currentModule === 'kategori' ? (
             /* REKAP MODAL PER KATEGORI */
             <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-[#c3c6d7]/30 dark:border-slate-800 p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1198,6 +1243,20 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
                         <tr>
                           <td colSpan={10} className="py-12 text-center text-[#737686] dark:text-slate-500">
                             Memuat data inventaris stok opname dari Cloud...
+                          </td>
+                        </tr>
+                      ) : filteredItems.length === 0 && cloudQuotaExceeded && items.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="py-12 text-center text-amber-900 dark:text-amber-200">
+                            <div className="max-w-md mx-auto space-y-2">
+                              <AlertTriangle className="w-7 h-7 mx-auto text-amber-600 dark:text-amber-400" />
+                              <p className="font-bold text-sm">
+                                Data Barang Tidak Terhapus — Kuota Baca Harian Firebase Sedang Habis
+                              </p>
+                              <p className="text-xs opacity-90">
+                                Pembacaan database Firebase Firestore sementara dibatasi karena kuota gratis harian habis dan akan reset otomatis keesokan hari.
+                              </p>
+                            </div>
                           </td>
                         </tr>
                       ) : filteredItems.length === 0 ? (

@@ -2,6 +2,10 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  getDocsFromCache,
   doc,
   getDocFromServer,
   collection,
@@ -21,8 +25,38 @@ import firebaseConfig from '../../firebase-applet-config.json';
 // Initialize Firebase App
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-// CRITICAL: Must specify firestoreDatabaseId for custom provisioned Firestore instance
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// CRITICAL: Must specify firestoreDatabaseId for custom provisioned Firestore instance.
+// Enable persistent IndexedDB cache in browser so reloads & multiple tabs avoid redundant Firestore reads.
+export const db = (() => {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+})();
+
+export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+
+export function isFirestoreQuotaError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('quota exceeded') ||
+    lower.includes('resource-exhausted') ||
+    lower.includes('free daily read units')
+  );
+}
 
 // Initialize Firebase Auth
 export const auth = getAuth(app);
@@ -99,8 +133,13 @@ export async function testFirestoreConnection(): Promise<boolean> {
     console.log('Firebase Firestore connection verified successfully.');
     return true;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      console.warn('Firebase Firestore daily quota exceeded.');
+      return false;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
+      return false;
     }
     // Document might not exist which is fine for connection test
     return true;
@@ -452,7 +491,7 @@ export async function clearAllItemsFromFirestore(): Promise<void> {
 }
 
 export function subscribeToFirestoreItems(
-  onUpdate: (items: InventoryItem[]) => void,
+  onUpdate: (items: InventoryItem[], isFromCache?: boolean) => void,
   onError?: (err: Error) => void
 ) {
   const path = 'items';
@@ -463,9 +502,24 @@ export function subscribeToFirestoreItems(
       snapshot.forEach((docSnap) => {
         items.push(docSnap.data() as InventoryItem);
       });
-      onUpdate(items);
+      onUpdate(items, snapshot.metadata.fromCache);
     },
     (error) => {
+      // If server read fails (e.g. daily quota exceeded), try surfacing locally cached IndexedDB docs first
+      getDocsFromCache(collection(db, path))
+        .then((cachedSnap) => {
+          if (!cachedSnap.empty) {
+            const cachedItems: InventoryItem[] = [];
+            cachedSnap.forEach((docSnap) => {
+              cachedItems.push(docSnap.data() as InventoryItem);
+            });
+            if (cachedItems.length > 0) {
+              onUpdate(cachedItems, true);
+            }
+          }
+        })
+        .catch(() => {});
+
       try {
         handleFirestoreError(error, OperationType.GET, path);
       } catch (err) {

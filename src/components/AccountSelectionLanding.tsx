@@ -12,6 +12,7 @@ import {
   Check,
   X,
   ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { MartUser, OpnameSession } from '../types/inventory.ts';
 import { ThemeMode } from '../utils/useTheme.ts';
@@ -26,6 +27,9 @@ interface AccountSelectionLandingProps {
   countedItemsCount: number;
   isLoadingData: boolean;
   isCloudConnected: boolean;
+  cloudQuotaExceeded?: boolean;
+  isUsingCachedFallback?: boolean;
+  quotaUpgradeUrl?: string;
   themeMode: ThemeMode;
   isDark: boolean;
   onThemeChange: (mode: ThemeMode) => void;
@@ -62,6 +66,9 @@ export const AccountSelectionLanding: React.FC<AccountSelectionLandingProps> = (
   countedItemsCount,
   isLoadingData,
   isCloudConnected,
+  cloudQuotaExceeded = false,
+  isUsingCachedFallback = false,
+  quotaUpgradeUrl,
   themeMode,
   isDark,
   onThemeChange,
@@ -184,10 +191,20 @@ export const AccountSelectionLanding: React.FC<AccountSelectionLandingProps> = (
                 <div className="text-right font-mono tabular-nums">
                   {isLoadingData ? (
                     <span className="text-xs text-[#737686] dark:text-slate-500">Memuat data...</span>
+                  ) : cloudQuotaExceeded && totalItemsCount === 0 ? (
+                    <>
+                      <span className="text-xs font-bold text-amber-700 dark:text-amber-300 block">
+                        Tertunda (Kuota Baca Habis)
+                      </span>
+                      <span className="text-[11px] text-[#434655] dark:text-slate-400 block font-sans">
+                        Data Cloud aman, reset besok
+                      </span>
+                    </>
                   ) : (
                     <>
                       <span className="text-xs font-bold text-[#131b2e] dark:text-white block">
                         {totalItemsCount.toLocaleString('id-ID')} SKU
+                        {cloudQuotaExceeded && isUsingCachedFallback ? ' (Cache)' : ''}
                       </span>
                       <span className="text-[11px] text-[#434655] dark:text-slate-400 block">
                         {countedItemsCount.toLocaleString('id-ID')} terhitung ({progressPct}%)
@@ -199,14 +216,67 @@ export const AccountSelectionLanding: React.FC<AccountSelectionLandingProps> = (
 
               <div className="p-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs text-[#434655] dark:text-slate-400">
-                  <Cloud className="w-4 h-4 text-[#006243] dark:text-emerald-400 shrink-0" />
+                  <Cloud
+                    className={`w-4 h-4 shrink-0 ${
+                      cloudQuotaExceeded
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-[#006243] dark:text-emerald-400'
+                    }`}
+                  />
                   <span>Sinkronisasi Database</span>
                 </div>
-                <span className="text-xs font-semibold text-[#006243] dark:text-emerald-400">
-                  {isCloudConnected ? 'Firebase Cloud Aktif' : 'Menghubungkan...'}
+                <span
+                  className={`text-xs font-semibold ${
+                    cloudQuotaExceeded
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-[#006243] dark:text-emerald-400'
+                  }`}
+                >
+                  {cloudQuotaExceeded
+                    ? 'Kuota Baca Cloud Habis'
+                    : isCloudConnected
+                    ? 'Firebase Cloud Aktif'
+                    : 'Menghubungkan...'}
                 </span>
               </div>
             </div>
+
+            {cloudQuotaExceeded && (
+              <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-950 dark:text-amber-100 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold">Data Barang Anda Aman (Kuota Baca Harian Habis)</p>
+                    <p className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+                      Data barang di Firebase Firestore <strong>tidak terhapus</strong>. Batas pembacaan gratis harian Firebase (<em>Free daily read units</em>) sedang habis dan akan reset otomatis keesokan hari.
+                      {isUsingCachedFallback && totalItemsCount > 0
+                        ? ` Saat ini ${totalItemsCount.toLocaleString('id-ID')} barang ditampilkan dari cadangan lokal.`
+                        : ''}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-semibold">
+                      {quotaUpgradeUrl && (
+                        <a
+                          href={quotaUpgradeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline text-[#004ac6] dark:text-blue-300 hover:opacity-80"
+                        >
+                          Buka Konsol Firebase
+                        </a>
+                      )}
+                      <a
+                        href="https://firebase.google.com/pricing#cloud-firestore"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-amber-900 dark:text-amber-200 hover:opacity-80"
+                      >
+                        Info Kuota Spark Enterprise
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Hak Akses Singkat */}
             <div className="hidden lg:block space-y-2 pt-1 text-xs text-[#434655] dark:text-slate-400">

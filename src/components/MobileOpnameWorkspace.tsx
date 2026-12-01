@@ -42,6 +42,8 @@ interface MobileOpnameWorkspaceProps {
   onShowAll: () => void;
   stats: InventoryStats | null;
   isLoading: boolean;
+  cloudQuotaExceeded?: boolean;
+  quotaUpgradeUrl?: string;
   activeUser: string;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   searchQuery: string;
@@ -116,6 +118,8 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   onShowAll,
   stats,
   isLoading,
+  cloudQuotaExceeded = false,
+  quotaUpgradeUrl,
   activeUser,
   searchInputRef,
   searchQuery,
@@ -840,6 +844,30 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
         {isLoading ? (
           <div className="py-8 text-center text-xs text-[#434655] dark:text-slate-400">
             Memuat data inventaris dari Cloud...
+          </div>
+        ) : !activeItem && cloudQuotaExceeded ? (
+          <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-lg text-center space-y-2.5">
+            <AlertTriangle className="w-8 h-8 mx-auto text-amber-600 dark:text-amber-400" />
+            <div>
+              <p className="text-xs font-bold text-amber-950 dark:text-amber-100">
+                Kuota Baca Harian Firebase Habis
+              </p>
+              <p className="text-[11px] text-amber-900 dark:text-amber-200 mt-1 leading-relaxed">
+                Data barang Anda di Cloud <strong>aman dan tidak terhapus</strong>. Batas pembacaan harian gratis Firebase Firestore sedang habis dan akan reset otomatis keesokan hari.
+              </p>
+            </div>
+            {quotaUpgradeUrl && (
+              <div className="pt-1">
+                <a
+                  href={quotaUpgradeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-bold text-white bg-[#004ac6] hover:bg-[#003ea8] rounded-lg"
+                >
+                  Cek Konsol Firebase
+                </a>
+              </div>
+            )}
           </div>
         ) : !activeItem ? (
           <div className="p-4 bg-[#f2f3ff] dark:bg-slate-800/70 rounded-lg text-center space-y-2.5">

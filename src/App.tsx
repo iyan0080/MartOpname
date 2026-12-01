@@ -12,6 +12,7 @@ import {
   Activity,
   Calendar,
   FileText,
+  AlertTriangle,
 } from 'lucide-react';
 
 import { InventoryItem, MartUser, ScanAuditLog, InventoryStats, OpnameSession, FinanceRecord } from './types/inventory.ts';
@@ -35,6 +36,8 @@ import {
   replaceAllItemsInFirestore,
   saveUserToFirestore,
   mergeUsersWithDefaults,
+  isFirestoreQuotaError,
+  FIRESTORE_QUOTA_UPGRADE_URL,
 } from './lib/firebase.ts';
 import { INITIAL_ITEMS, INITIAL_USERS } from './data/seedData.ts';
 import { calculateInventoryStats } from './utils/statsUtils.ts';
@@ -77,9 +80,47 @@ export default function App() {
   const [activeUsersCount, setActiveUsersCount] = useState<number>(1);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(true);
+  const [cloudQuotaExceeded, setCloudQuotaExceeded] = useState<boolean>(false);
+  const cloudQuotaExceededRef = useRef<boolean>(false);
+  cloudQuotaExceededRef.current = cloudQuotaExceeded;
+  const [isUsingCachedFallback, setIsUsingCachedFallback] = useState<boolean>(false);
   // Real-time Cloud Save status tracker
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'saving' | 'error'>('synced');
   const syncTimeoutRef = useRef<any>(null);
+
+  const loadOfflineItemsBackup = useCallback(async () => {
+    if (itemsRef.current.length > 0) {
+      setIsUsingCachedFallback(true);
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem('mart_items_backup_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setItems(parsed);
+          setIsUsingCachedFallback(true);
+          return;
+        }
+      }
+    } catch {
+      // ignore corrupted backup
+    }
+
+    try {
+      const res = await fetch('/api/inventory');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.items) && data.items.length > 0 && itemsRef.current.length === 0) {
+          setItems(data.items);
+          setIsUsingCachedFallback(true);
+        }
+      }
+    } catch {
+      // ignore offline server fallback failure
+    }
+  }, []);
 
   // Derived inventory statistics (eliminates nested setStats calls inside setItems updaters)
   const stats = useMemo<InventoryStats | null>(() => {
@@ -437,29 +478,70 @@ export default function App() {
       setIsCloudConnected(connected);
     });
 
+    const handleQuotaError = (err: unknown) => {
+      if (isFirestoreQuotaError(err)) {
+        setCloudQuotaExceeded(true);
+        setIsCloudConnected(false);
+        setCloudSyncStatus('error');
+        return true;
+      }
+      return false;
+    };
+
     // Real-time listener for Items from Firebase Cloud Firestore
     const unsubscribeItems = subscribeToFirestoreItems(
-      (cloudItems) => {
-        if (pendingDeltaMapRef.current.size > 0) {
-          setItems(
-            cloudItems.map((ci) => pendingDeltaMapRef.current.get(ci.id)?.latestItem ?? ci)
-          );
-        } else {
-          setItems(cloudItems);
+      (cloudItems, isFromCache = false) => {
+        if (cloudItems.length > 0 || !isFromCache) {
+          if (pendingDeltaMapRef.current.size > 0) {
+            setItems(
+              cloudItems.map((ci) => pendingDeltaMapRef.current.get(ci.id)?.latestItem ?? ci)
+            );
+          } else {
+            setItems(cloudItems);
+          }
         }
+
+        if (!isFromCache) {
+          setCloudQuotaExceeded(false);
+          setIsUsingCachedFallback(false);
+          setIsCloudConnected(true);
+          setCloudSyncStatus((prev) => (prev === 'error' ? 'synced' : prev));
+          if (cloudItems.length > 0) {
+            try {
+              localStorage.setItem('mart_items_backup_v1', JSON.stringify(cloudItems));
+            } catch {
+              // ignore localStorage quota overflow
+            }
+          }
+        } else if (cloudQuotaExceededRef.current && cloudItems.length > 0) {
+          setIsUsingCachedFallback(true);
+        }
+
         setIsLoading(false);
-        setIsCloudConnected(true);
       },
       (err) => {
         console.warn('Firestore items subscription error:', err);
+        if (handleQuotaError(err)) {
+          if (itemsRef.current.length > 0) {
+            setIsUsingCachedFallback(true);
+          } else {
+            void loadOfflineItemsBackup();
+          }
+        }
         setIsLoading(false);
       }
     );
 
     // Real-time listener for Audit Logs from Firebase Cloud Firestore
-    const unsubscribeLogs = subscribeToFirestoreLogs((cloudLogs) => {
-      setLogs(cloudLogs);
-    });
+    const unsubscribeLogs = subscribeToFirestoreLogs(
+      (cloudLogs) => {
+        setLogs(cloudLogs);
+      },
+      (err) => {
+        console.warn('Firestore logs subscription error:', err);
+        handleQuotaError(err);
+      }
+    );
 
     // Real-time listener for Users from Firebase Cloud Firestore
     // Always merge with the 5 core accounts (IYAN, HENDRI, AZYMA, RAIHAN, NURI) and seed any missing ones
@@ -484,7 +566,8 @@ export default function App() {
           }
         }
       },
-      () => {
+      (err) => {
+        handleQuotaError(err);
         setUsers((prev) => mergeUsersWithDefaults(prev, INITIAL_USERS));
       }
     );
@@ -496,6 +579,7 @@ export default function App() {
       },
       (err) => {
         console.warn('Firestore opname session error:', err);
+        handleQuotaError(err);
       }
     );
 
@@ -506,6 +590,7 @@ export default function App() {
       },
       (err) => {
         console.warn('Firestore finance record error:', err);
+        handleQuotaError(err);
       }
     );
 
@@ -516,7 +601,7 @@ export default function App() {
       unsubscribeSession();
       unsubscribeFinance();
     };
-  }, []);
+  }, [loadOfflineItemsBackup]);
 
   // Optional SSE presence fallback (only for local Node dev server; separated so user switching does not re-subscribe Firestore)
   useEffect(() => {
@@ -2067,6 +2152,9 @@ export default function App() {
           countedItemsCount={stats?.countedItemsCount || 0}
           isLoadingData={isLoading}
           isCloudConnected={isCloudConnected}
+          cloudQuotaExceeded={cloudQuotaExceeded}
+          isUsingCachedFallback={isUsingCachedFallback}
+          quotaUpgradeUrl={FIRESTORE_QUOTA_UPGRADE_URL}
           themeMode={themeMode}
           isDark={isDark}
           onThemeChange={setThemeMode}
@@ -2092,6 +2180,9 @@ export default function App() {
           activeUsersCount={activeUsersCount}
           isCloudConnected={isCloudConnected}
           cloudSyncStatus={cloudSyncStatus}
+          cloudQuotaExceeded={cloudQuotaExceeded}
+          isUsingCachedFallback={isUsingCachedFallback}
+          quotaUpgradeUrl={FIRESTORE_QUOTA_UPGRADE_URL}
           logs={logs}
           themeMode={themeMode}
           isDark={isDark}
@@ -2239,6 +2330,43 @@ export default function App() {
           </header>
 
           <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-w-7xl w-full mx-auto px-2.5 pt-2 pb-8 flex flex-col">
+            {cloudQuotaExceeded && (
+              <div className="shrink-0 mb-2.5 p-3 rounded-xl border border-amber-300 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-950 dark:text-amber-100 space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-bold leading-snug">
+                      Kuota Baca Harian Firebase Habis — Data Aman
+                    </p>
+                    <p className="text-[11px] text-amber-900 dark:text-amber-200 mt-0.5 leading-relaxed">
+                      Data di Cloud tidak terhapus. Kuota pembacaan harian gratis habis dan akan reset otomatis besok.
+                      {isUsingCachedFallback && items.length > 0
+                        ? ` Menampilkan ${items.length.toLocaleString('id-ID')} barang dari cadangan lokal.`
+                        : ''}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-semibold">
+                      <a
+                        href={FIRESTORE_QUOTA_UPGRADE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-[#004ac6] dark:text-blue-300"
+                      >
+                        Buka Konsol Firebase
+                      </a>
+                      <a
+                        href="https://firebase.google.com/pricing#cloud-firestore"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-amber-900 dark:text-amber-200"
+                      >
+                        Info Kuota Spark
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeViewTab !== 'opname' && (
               <div className="shrink-0 bg-white dark:bg-slate-900 rounded-xl border border-[#c3c6d7]/40 dark:border-slate-800 p-3 shadow-2xs mb-2.5 transition-colors">
                 <div className="flex items-center justify-between gap-2">
@@ -2427,6 +2555,8 @@ export default function App() {
                 onShowAll={() => setVisibleLimit(filteredItems.length)}
                 stats={stats}
                 isLoading={isLoading}
+                cloudQuotaExceeded={cloudQuotaExceeded}
+                quotaUpgradeUrl={FIRESTORE_QUOTA_UPGRADE_URL}
                 activeUser={activeUser}
                 searchInputRef={searchInputRef}
                 searchQuery={searchQuery}

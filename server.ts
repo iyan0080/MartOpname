@@ -103,19 +103,10 @@ async function initFirestoreData() {
   try {
     const isOk = await testFirestoreConnection();
     if (isOk) {
-      console.log('Firebase Cloud Firestore successfully connected');
-      const cloudItems = await fetchItemsFromFirestore();
-      if (cloudItems && cloudItems.length > 0) {
-        console.log(`Loaded ${cloudItems.length} items from Firebase Cloud Firestore`);
-        store.items = cloudItems;
-        saveStore(store);
-      } else {
-        console.log('Seeding initial items to Firebase Cloud Firestore...');
-        await batchSaveItemsToFirestore(store.items);
-      }
+      console.log(`Firebase Cloud Firestore connected (local store cache: ${store.items.length} items)`);
     }
   } catch (err) {
-    console.error('Failed to initialize with Firebase Firestore, continuing with local store:', err);
+    console.error('Failed to check Firebase Firestore on startup, continuing with local store:', err);
   }
 }
 
