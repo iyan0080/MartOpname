@@ -116,7 +116,6 @@ interface DesktopDashboardWorkspaceProps {
   onOpenDuplicateModal: () => void;
   showResetButton: boolean;
   onResetSession: () => void;
-  onQuickDelta: (itemId: string, delta: number) => void;
   onQuickAdjust: (item: InventoryItem) => void;
   onOpenCalcItem: (item: InventoryItem) => void;
   onEditItem: (item: InventoryItem) => void;
@@ -179,7 +178,6 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
   onOpenDuplicateModal,
   showResetButton,
   onResetSession,
-  onQuickDelta,
   onQuickAdjust,
   onOpenCalcItem,
   onEditItem,
@@ -307,31 +305,25 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
 
           <div
             className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shadow-2xs shrink-0 ${
-              cloudSyncStatus === 'saving'
-                ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300'
-                : cloudSyncStatus === 'error'
+              cloudSyncStatus === 'error'
                 ? 'bg-[#ffdad6] dark:bg-rose-950/70 text-[#ba1a1a] dark:text-rose-300'
                 : 'bg-[#85f8c4] dark:bg-emerald-950/80 text-[#002114] dark:text-emerald-300'
             }`}
-            title="Semua perubahan stok otomatis tersimpan ke Firebase Cloud Firestore"
+            title="Semua perubahan stok disinkronkan di latar belakang"
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                cloudSyncStatus === 'saving'
-                  ? 'bg-amber-600 animate-ping'
-                  : cloudSyncStatus === 'error'
+                cloudSyncStatus === 'error'
                   ? 'bg-[#ba1a1a]'
                   : isCloudConnected
-                  ? 'bg-[#006243] dark:bg-emerald-400 animate-pulse'
+                  ? 'bg-[#006243] dark:bg-emerald-400'
                   : 'bg-slate-400'
               }`}
             />
             <span className="text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
-              {cloudSyncStatus === 'saving'
-                ? 'Menyimpan ke Cloud...'
-                : cloudSyncStatus === 'error'
+              {cloudSyncStatus === 'error'
                 ? 'Sync Terputus'
-                : `Cloud Aktif · ${activeUsersCount} Online`}
+                : `Online · ${activeUsersCount} Petugas`}
             </span>
           </div>
         </div>
@@ -561,7 +553,7 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
               <div className="px-1 flex items-center justify-between text-[#737686] dark:text-slate-500 text-[10px] font-mono">
                 <span className="flex items-center gap-1">
                   <Cloud className="w-3 h-3 text-[#006243] dark:text-emerald-400" />
-                  Auto-Save Cloud
+                  Sinkronisasi Latar Belakang
                 </span>
                 <span>{activeUsersCount} Online</span>
               </div>
@@ -977,9 +969,9 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
                   <div className="shrink-0 bg-[#2563eb] dark:bg-blue-700 text-white p-4 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex flex-col gap-1">
                       <div className="inline-flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#85f8c4] animate-pulse" />
+                        <span className="w-2 h-2 rounded-full bg-[#85f8c4]" />
                         <span className="text-[10px] uppercase font-bold tracking-wider text-[#bdffdc]">
-                          Sesi Aktif Berjalan · Auto-Save Cloud
+                          Sesi Aktif Berjalan
                         </span>
                       </div>
                       <h2 className="text-[15px] font-bold text-white leading-snug">
@@ -1289,7 +1281,6 @@ export const DesktopDashboardWorkspace: React.FC<DesktopDashboardWorkspaceProps>
                               item.barcode &&
                                 duplicateAnalysis.duplicateBarcodes.has(item.barcode.trim())
                             )}
-                            onQuickDelta={onQuickDelta}
                             onQuickAdjust={onQuickAdjust}
                             onOpenCalc={onOpenCalcItem}
                             onEditItem={onEditItem}

@@ -1509,7 +1509,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         <div className="overflow-y-auto flex-1 divide-y divide-slate-200 dark:divide-slate-800">
           {/* Unsaved Quantity Input Notification Banner */}
           {activeItem && pendingUnsavedAction && (
-            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/70 border-b-2 border-amber-400 dark:border-amber-700 space-y-2.5 animate-pulse-once">
+            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/70 border-b-2 border-amber-400 dark:border-amber-700 space-y-2.5">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div className="min-w-0 flex-1">

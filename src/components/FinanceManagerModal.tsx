@@ -10,11 +10,8 @@ import {
   X,
   ShieldAlert,
   ArrowRightLeft,
-  CheckCircle2,
   Receipt,
   Scale,
-  Cloud,
-  Loader2,
   AlertCircle,
   TrendingDown,
 } from 'lucide-react';
@@ -95,10 +92,10 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
   const [newSantriKet, setNewSantriKet] = useState('');
 
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('saved');
-  const [lastSavedTime, setLastSavedTime] = useState<string>('');
 
   const isHydratedRef = useRef<boolean>(false);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedSignatureRef = useRef<string>('');
   const latestValuesRef = useRef({
     uangTunai,
     saldoBank,
@@ -133,7 +130,7 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
     pengeluaranOperasionalList,
   ]);
 
-  // Direct persistence function to Firebase Cloud Firestore
+  // Direct persistence function to Firebase Cloud Firestore (skips no-op writes)
   const commitFinance = useCallback(
     async (customOverride?: {
       uangTunai?: number;
@@ -145,31 +142,47 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
       saldoSantriList?: SaldoSantriItem[];
       pengeluaranOperasionalList?: PengeluaranOperasionalItem[];
     }) => {
-      setSaveStatus('saving');
       try {
         const snap = latestValuesRef.current;
+        const kasPayload = {
+          uangTunai: customOverride?.uangTunai ?? snap.uangTunai,
+          saldoBank: customOverride?.saldoBank ?? snap.saldoBank,
+          modalAwal: customOverride?.modalAwal ?? snap.modalAwal,
+          catatanKas: (customOverride?.catatanKas ?? snap.catatanKas).trim(),
+        };
+        const piutangPayload = customOverride?.piutangList ?? snap.piutangList;
+        const hutangPayload = customOverride?.hutangMitraList ?? snap.hutangMitraList;
+        const saldoPayload = customOverride?.saldoSantriList ?? snap.saldoSantriList;
+        const opPayload =
+          customOverride?.pengeluaranOperasionalList ?? snap.pengeluaranOperasionalList;
+
+        const signature = JSON.stringify({
+          kas: kasPayload,
+          piutangList: piutangPayload,
+          hutangMitraList: hutangPayload,
+          saldoSantriList: saldoPayload,
+          pengeluaranOperasionalList: opPayload,
+        });
+
+        if (signature === lastCommittedSignatureRef.current) {
+          setSaveStatus('saved');
+          return;
+        }
+
+        setSaveStatus('saving');
         const updated: FinanceRecord = {
           id: 'current',
-          kas: {
-            uangTunai: customOverride?.uangTunai ?? snap.uangTunai,
-            saldoBank: customOverride?.saldoBank ?? snap.saldoBank,
-            modalAwal: customOverride?.modalAwal ?? snap.modalAwal,
-            catatanKas: (customOverride?.catatanKas ?? snap.catatanKas).trim(),
-          },
-          piutangList: customOverride?.piutangList ?? snap.piutangList,
-          hutangMitraList: customOverride?.hutangMitraList ?? snap.hutangMitraList,
-          saldoSantriList: customOverride?.saldoSantriList ?? snap.saldoSantriList,
-          pengeluaranOperasionalList:
-            customOverride?.pengeluaranOperasionalList ?? snap.pengeluaranOperasionalList,
+          kas: kasPayload,
+          piutangList: piutangPayload,
+          hutangMitraList: hutangPayload,
+          saldoSantriList: saldoPayload,
+          pengeluaranOperasionalList: opPayload,
           lastUpdatedBy: activeUser,
           updatedAt: new Date().toISOString(),
         };
         await onSaveFinance(updated, true);
+        lastCommittedSignatureRef.current = signature;
         setSaveStatus('saved');
-        const now = new Date();
-        setLastSavedTime(
-          `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`
-        );
       } catch (err) {
         console.error('Auto-save finance error:', err);
         setSaveStatus('error');
@@ -209,6 +222,18 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
         saldoSantriList: s,
         pengeluaranOperasionalList: op,
       };
+      lastCommittedSignatureRef.current = JSON.stringify({
+        kas: {
+          uangTunai: t,
+          saldoBank: b,
+          modalAwal: m,
+          catatanKas: c.trim(),
+        },
+        piutangList: p,
+        hutangMitraList: h,
+        saldoSantriList: s,
+        pengeluaranOperasionalList: op,
+      });
       setSaveStatus('saved');
 
       const timer = setTimeout(() => {
@@ -227,7 +252,7 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       commitFinance();
-    }, 600);
+    }, 1500);
 
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -435,7 +460,7 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-3xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
@@ -444,41 +469,23 @@ export const FinanceManagerModal: React.FC<FinanceManagerModalProps> = ({
               <Banknote className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
                   Pencatatan Keuangan & Operasional DR MART
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 shrink-0">
                   Khusus IYAN & HENDRI
                 </span>
-                {saveStatus === 'saving' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300/40 animate-pulse">
-                    <Loader2 className="w-3 h-3 animate-spin text-amber-600 dark:text-amber-400" />
-                    Menyimpan...
-                  </span>
-                )}
-                {saveStatus === 'saved' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    Tersimpan di Cloud {lastSavedTime ? `(${lastSavedTime})` : ''}
-                  </span>
-                )}
                 {saveStatus === 'error' && (
                   <button
                     type="button"
                     onClick={() => commitFinance()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/40 cursor-pointer hover:bg-rose-200"
-                    title="Gagal simpan otomatis, klik untuk coba lagi"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/40 cursor-pointer hover:bg-rose-200 shrink-0"
+                    title="Gagal simpan, klik untuk coba lagi"
                   >
                     <AlertCircle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                    Gagal Simpan (Coba Lagi)
+                    Coba Lagi
                   </button>
-                )}
-                {saveStatus === 'idle' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40">
-                    <Cloud className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    Auto-Save Cloud
-                  </span>
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">

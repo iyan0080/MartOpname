@@ -4,7 +4,6 @@ import { InventoryItem } from '../types/inventory.ts';
 import { formatRupiah, formatShortTime } from '../utils/excelUtils.ts';
 
 export interface InventoryRowHandlers {
-  onQuickDelta: (itemId: string, delta: number) => void;
   onQuickAdjust: (item: InventoryItem) => void;
   onOpenCalc: (item: InventoryItem) => void;
   onEditItem: (item: InventoryItem) => void;
@@ -24,7 +23,6 @@ export const MobileInventoryCard = React.memo<InventoryRowProps>(({
   item,
   isDuplicateSku,
   isDuplicateBarcode,
-  onQuickDelta,
   onOpenCalc,
   onEditItem,
   onOpenDuplicate,
@@ -151,36 +149,16 @@ export const MobileInventoryCard = React.memo<InventoryRowProps>(({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Ergonomic Mobile Thumb Stepper */}
-          <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs select-none">
-            <button
-              type="button"
-              onClick={() => onQuickDelta(item.id, -1)}
-              className="w-10 h-10 rounded-lg bg-white dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 active:scale-90 text-slate-800 dark:text-white flex items-center justify-center font-black text-lg shadow-xs transition-transform select-none"
-              title="Kurangi 1 unit fisik"
-            >
-              -
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenCalc(item)}
-              className="min-w-[3.25rem] justify-center px-3 py-2 font-mono font-black text-base text-blue-600 dark:text-blue-400 flex items-center gap-1 active:scale-95 transition-transform select-none"
-              title="Ketuk angka untuk buka kalkulator kuantitas (dus/lusin)"
-            >
-              <Calculator className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span>{qty}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onQuickDelta(item.id, 1)}
-              className="w-10 h-10 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-90 text-white flex items-center justify-center font-black text-lg shadow-xs transition-transform select-none"
-              title="Tambah 1 unit fisik"
-            >
-              +
-            </button>
-          </div>
+          {/* Quantity & Calculator Trigger */}
+          <button
+            type="button"
+            onClick={() => onOpenCalc(item)}
+            className="min-w-[3.75rem] justify-center px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-black text-base text-blue-600 dark:text-blue-400 flex items-center gap-1.5 shadow-2xs active:scale-95 transition-transform select-none"
+            title="Ketuk angka untuk buka kalkulator kuantitas (dus/lusin)"
+          >
+            <Calculator className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>{qty}</span>
+          </button>
 
           {/* Item Edit */}
           <button
@@ -205,7 +183,6 @@ export const DesktopInventoryRow = React.memo<InventoryRowProps>(({
   isDuplicateBarcode,
   isSelected = false,
   onSelectRow,
-  onQuickDelta,
   onQuickAdjust,
   onOpenCalc,
   onEditItem,
@@ -324,34 +301,16 @@ export const DesktopInventoryRow = React.memo<InventoryRowProps>(({
         {item.kategori}
       </td>
 
-      {/* Quantity Fisik with Quick Adjustment & Calculator */}
+      {/* Quantity Fisik with Quick Adjust & Calculator */}
       <td className="px-3.5 py-2 text-center whitespace-nowrap">
-        <div className="inline-flex items-center justify-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-1 select-none">
-          <button
-            type="button"
-            onClick={() => onQuickDelta(item.id, -1)}
-            className="w-7 h-7 md:w-8 md:h-8 lg:w-7 lg:h-7 rounded-md bg-white dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 active:scale-90 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-sm shadow-2xs transition-transform select-none"
-            title={`Kurangi 1 ${satuan}`}
-          >
-            -
-          </button>
-
+        <div className="inline-flex items-center justify-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-1 select-none">
           <button
             type="button"
             onClick={() => onQuickAdjust(item)}
             className="min-w-[3rem] px-2 py-1 rounded-md font-mono font-bold text-sm text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 hover:bg-white dark:hover:bg-slate-700/60 active:scale-95 transition-transform select-none"
-            title="Klik untuk edit cepat"
+            title="Klik untuk edit kuantitas"
           >
             {qty} <span className="text-[10px] font-normal text-slate-400">{satuan}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onQuickDelta(item.id, 1)}
-            className="w-7 h-7 md:w-8 md:h-8 lg:w-7 lg:h-7 rounded-md bg-blue-600 hover:bg-blue-700 active:scale-90 text-white flex items-center justify-center font-bold text-sm shadow-2xs transition-transform select-none"
-            title={`Tambah 1 ${satuan} (+1)`}
-          >
-            +
           </button>
 
           <button

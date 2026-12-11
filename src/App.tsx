@@ -19,12 +19,12 @@ import { InventoryItem, MartUser, ScanAuditLog, InventoryStats, OpnameSession, F
 import {
   testFirestoreConnection,
   subscribeToFirestoreItems,
-  subscribeToFirestoreLogs,
-  subscribeToFirestoreUsers,
-  subscribeToOpnameSession,
+  fetchLogsFromFirestore,
+  fetchUsersFromFirestore,
+  fetchOpnameSessionFromFirestore,
   saveOpnameSessionToFirestore,
   DEFAULT_OPNAME_SESSION,
-  subscribeToFinanceRecord,
+  fetchFinanceRecordFromFirestore,
   saveFinanceRecordToFirestore,
   DEFAULT_FINANCE_RECORD,
   saveItemToFirestore,
@@ -75,7 +75,18 @@ export default function App() {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const itemsRef = useRef<InventoryItem[]>(items);
   itemsRef.current = items;
-  const [users, setUsers] = useState<MartUser[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<MartUser[]>(() => {
+    try {
+      const raw = localStorage.getItem('mart_users_backup_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return mergeUsersWithDefaults(parsed, INITIAL_USERS);
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_USERS;
+  });
   const [logs, setLogs] = useState<ScanAuditLog[]>([]);
   const [activeUsersCount, setActiveUsersCount] = useState<number>(1);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -149,8 +160,27 @@ export default function App() {
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
     syncTimeoutRef.current = setTimeout(() => {
       setCloudSyncStatus('synced');
-    }, 350);
+    }, 250);
   }, []);
+
+  // Sequential background sync queue so all Firestore writes run in order without blocking any input UI
+  const bgSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const enqueueBackgroundSync = useCallback(
+    (task: () => Promise<void>, onError?: (err: unknown) => void) => {
+      markCloudSaving();
+      bgSyncQueueRef.current = bgSyncQueueRef.current
+        .then(async () => {
+          await task();
+          markCloudSynced();
+        })
+        .catch((err) => {
+          console.error('Background sync error:', err);
+          setCloudSyncStatus('error');
+          if (onError) onError(err);
+        });
+    },
+    [markCloudSaving, markCloudSynced]
+  );
 
   // Theme mode: system (default, follows device settings), light, or dark (can be changed manually)
   const { themeMode, isDark, setThemeMode } = useTheme();
@@ -204,11 +234,33 @@ export default function App() {
   const [isClearDemoModalOpen, setIsClearDemoModalOpen] = useState(false);
 
   // Opname Session state (Tanggal pelaksanaan opname & tim pemeriksa)
-  const [session, setSession] = useState<OpnameSession>(DEFAULT_OPNAME_SESSION);
+  const [session, setSession] = useState<OpnameSession>(() => {
+    try {
+      const raw = localStorage.getItem('mart_session_backup_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.opnameDate) return { ...DEFAULT_OPNAME_SESSION, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_OPNAME_SESSION;
+  });
   const [isOpnameDateModalOpen, setIsOpnameDateModalOpen] = useState(false);
 
   // Finance Record state (Kas, Hutang Mitra, Saldo Santri, Piutang Marhalah - Khusus IYAN & HENDRI)
-  const [finance, setFinance] = useState<FinanceRecord>(DEFAULT_FINANCE_RECORD);
+  const [finance, setFinance] = useState<FinanceRecord>(() => {
+    try {
+      const raw = localStorage.getItem('mart_finance_backup_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.kas) return { ...DEFAULT_FINANCE_RECORD, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_FINANCE_RECORD;
+  });
   const [isFinanceModalOpen, setIsFinanceModalOpen] = useState(false);
 
   // Laporan Hasil Opname Modal
@@ -459,23 +511,12 @@ export default function App() {
     }
   };
 
-  // Coalescing ref for rapid +1 / -1 clicks per item so bursts never lose increments or race with Firestore echoes
-  const pendingDeltaMapRef = useRef<
-    Map<
-      string,
-      {
-        initialQty: number;
-        latestItem: InventoryItem;
-        user: string;
-        timer: ReturnType<typeof setTimeout>;
-      }
-    >
-  >(new Map());
-
-  // Initialize direct real-time Firebase Cloud Firestore connection (mounted once)
+  // Initialize quota-efficient Firebase Cloud Firestore connection (mounted once)
   useEffect(() => {
+    let active = true;
+
     testFirestoreConnection().then((connected) => {
-      setIsCloudConnected(connected);
+      if (active) setIsCloudConnected(connected);
     });
 
     const handleQuotaError = (err: unknown) => {
@@ -488,17 +529,12 @@ export default function App() {
       return false;
     };
 
-    // Real-time listener for Items from Firebase Cloud Firestore
+    // Quota-efficient delta sync listener for Items
     const unsubscribeItems = subscribeToFirestoreItems(
       (cloudItems, isFromCache = false) => {
+        if (!active) return;
         if (cloudItems.length > 0 || !isFromCache) {
-          if (pendingDeltaMapRef.current.size > 0) {
-            setItems(
-              cloudItems.map((ci) => pendingDeltaMapRef.current.get(ci.id)?.latestItem ?? ci)
-            );
-          } else {
-            setItems(cloudItems);
-          }
+          setItems(cloudItems);
         }
 
         if (!isFromCache) {
@@ -506,13 +542,6 @@ export default function App() {
           setIsUsingCachedFallback(false);
           setIsCloudConnected(true);
           setCloudSyncStatus((prev) => (prev === 'error' ? 'synced' : prev));
-          if (cloudItems.length > 0) {
-            try {
-              localStorage.setItem('mart_items_backup_v1', JSON.stringify(cloudItems));
-            } catch {
-              // ignore localStorage quota overflow
-            }
-          }
         } else if (cloudQuotaExceededRef.current && cloudItems.length > 0) {
           setIsUsingCachedFallback(true);
         }
@@ -520,6 +549,7 @@ export default function App() {
         setIsLoading(false);
       },
       (err) => {
+        if (!active) return;
         console.warn('Firestore items subscription error:', err);
         if (handleQuotaError(err)) {
           if (itemsRef.current.length > 0) {
@@ -532,76 +562,136 @@ export default function App() {
       }
     );
 
-    // Real-time listener for Audit Logs from Firebase Cloud Firestore
-    const unsubscribeLogs = subscribeToFirestoreLogs(
-      (cloudLogs) => {
-        setLogs(cloudLogs);
-      },
-      (err) => {
-        console.warn('Firestore logs subscription error:', err);
-        handleQuotaError(err);
-      }
-    );
-
-    // Real-time listener for Users from Firebase Cloud Firestore
-    // Always merge with the 5 core accounts (IYAN, HENDRI, AZYMA, RAIHAN, NURI) and seed any missing ones
-    let hasSeededMissingDefaults = false;
-    const unsubscribeUsers = subscribeToFirestoreUsers(
-      (cloudUsers) => {
+    // One-time startup fetch for Users (no permanent onSnapshot listener)
+    fetchUsersFromFirestore()
+      .then((cloudUsers) => {
+        if (!active) return;
         const mergedUsers = mergeUsersWithDefaults(cloudUsers, INITIAL_USERS);
         setUsers(mergedUsers);
-
-        if (!hasSeededMissingDefaults) {
-          hasSeededMissingDefaults = true;
-          const existingNames = new Set(
-            cloudUsers.map((u) => (u?.name || '').trim().toUpperCase()).filter(Boolean)
-          );
-          const missingDefaults = INITIAL_USERS.filter(
-            (def) => !existingNames.has(def.name.trim().toUpperCase())
-          );
-          if (missingDefaults.length > 0) {
-            Promise.all(missingDefaults.map((defUser) => saveUserToFirestore(defUser))).catch((err) => {
-              console.warn('Auto-seed default team accounts failed:', err);
-            });
-          }
+        try {
+          localStorage.setItem('mart_users_backup_v1', JSON.stringify(mergedUsers));
+        } catch {
+          // ignore
         }
-      },
-      (err) => {
-        handleQuotaError(err);
-        setUsers((prev) => mergeUsersWithDefaults(prev, INITIAL_USERS));
-      }
-    );
 
-    // Real-time listener for Opname Session (Tanggal opname & periode)
-    const unsubscribeSession = subscribeToOpnameSession(
-      (cloudSession) => {
+        const existingNames = new Set(
+          cloudUsers.map((u) => (u?.name || '').trim().toUpperCase()).filter(Boolean)
+        );
+        const missingDefaults = INITIAL_USERS.filter(
+          (def) => !existingNames.has(def.name.trim().toUpperCase())
+        );
+        if (missingDefaults.length > 0) {
+          Promise.all(missingDefaults.map((defUser) => saveUserToFirestore(defUser))).catch((err) => {
+            console.warn('Auto-seed default team accounts failed:', err);
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        handleQuotaError(err);
+      });
+
+    // One-time startup fetch for Opname Session (no permanent onSnapshot listener)
+    fetchOpnameSessionFromFirestore()
+      .then((cloudSession) => {
+        if (!active) return;
         setSession(cloudSession);
-      },
-      (err) => {
-        console.warn('Firestore opname session error:', err);
+        try {
+          localStorage.setItem('mart_session_backup_v1', JSON.stringify(cloudSession));
+        } catch {
+          // ignore
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.warn('Firestore opname session fetch error:', err);
         handleQuotaError(err);
-      }
-    );
-
-    // Real-time listener for Finance Record (Kas, Hutang Mitra, Saldo Santri, Piutang Marhalah)
-    const unsubscribeFinance = subscribeToFinanceRecord(
-      (cloudFinance) => {
-        setFinance(cloudFinance);
-      },
-      (err) => {
-        console.warn('Firestore finance record error:', err);
-        handleQuotaError(err);
-      }
-    );
+      });
 
     return () => {
+      active = false;
       unsubscribeItems();
-      unsubscribeLogs();
-      unsubscribeUsers();
-      unsubscribeSession();
-      unsubscribeFinance();
     };
   }, [loadOfflineItemsBackup]);
+
+  // On-demand fetch for Audit Logs ONLY when user opens the Audit Drawer (saves permanent listener & reads)
+  useEffect(() => {
+    if (!isAuditDrawerOpen) return;
+    let active = true;
+    fetchLogsFromFirestore(50)
+      .then((cloudLogs) => {
+        if (active) setLogs(cloudLogs);
+      })
+      .catch((err) => {
+        console.warn('Firestore logs fetch error:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuditDrawerOpen]);
+
+  // On-demand fetch for Users when opening User Management modal
+  useEffect(() => {
+    if (!isUserModalOpen) return;
+    let active = true;
+    fetchUsersFromFirestore()
+      .then((cloudUsers) => {
+        if (!active) return;
+        const mergedUsers = mergeUsersWithDefaults(cloudUsers, INITIAL_USERS);
+        setUsers(mergedUsers);
+        try {
+          localStorage.setItem('mart_users_backup_v1', JSON.stringify(mergedUsers));
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isUserModalOpen]);
+
+  // On-demand fetch for Session when opening Opname Date or Laporan Hasil Opname modal
+  useEffect(() => {
+    if (!isOpnameDateModalOpen && !isLaporanHasilOpnameOpen) return;
+    let active = true;
+    fetchOpnameSessionFromFirestore()
+      .then((cloudSession) => {
+        if (!active) return;
+        setSession(cloudSession);
+        try {
+          localStorage.setItem('mart_session_backup_v1', JSON.stringify(cloudSession));
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpnameDateModalOpen, isLaporanHasilOpnameOpen]);
+
+  // On-demand fetch for Finance ONLY when Finance or Laporan Hasil Opname modal is opened (0 reads otherwise)
+  useEffect(() => {
+    if (!isFinanceModalOpen && !isLaporanHasilOpnameOpen) return;
+    let active = true;
+    fetchFinanceRecordFromFirestore()
+      .then((cloudFinance) => {
+        if (!active) return;
+        setFinance(cloudFinance);
+        try {
+          localStorage.setItem('mart_finance_backup_v1', JSON.stringify(cloudFinance));
+        } catch {
+          // ignore
+        }
+      })
+      .catch((err) => {
+        console.warn('Firestore finance fetch error:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isFinanceModalOpen, isLaporanHasilOpnameOpen]);
 
   // Optional SSE presence fallback (only for local Node dev server; separated so user switching does not re-subscribe Firestore)
   useEffect(() => {
@@ -633,37 +723,40 @@ export default function App() {
     };
   }, [activeUser]);
 
-  // Handler for saving Opname Session (Tanggal Opname)
+  // Handler for saving Opname Session (Tanggal Opname) - Instant local update + background Cloud sync
   const handleSaveOpnameSession = async (updated: OpnameSession) => {
+    setSession(updated);
     try {
-      markCloudSaving();
-      await saveOpnameSessionToFirestore(updated);
-      setSession(updated);
-      markCloudSynced();
-      showToast(`Tanggal opname otomatis tersimpan di Cloud: ${updated.opnameDate}`, 'success');
-    } catch (err) {
-      console.error(err);
-      setCloudSyncStatus('error');
-      showToast('Gagal menyimpan tanggal opname ke Firebase Cloud', 'alert');
+      localStorage.setItem('mart_session_backup_v1', JSON.stringify(updated));
+    } catch {
+      // ignore
     }
+    enqueueBackgroundSync(
+      async () => {
+        await saveOpnameSessionToFirestore(updated);
+      },
+      () => {
+        showToast('Gagal menyimpan tanggal opname ke Cloud', 'alert');
+      }
+    );
   };
 
-  // Handler for saving Finance Record (Kas, Hutang, Piutang) with auto-save support
-  const handleSaveFinanceRecord = async (updated: FinanceRecord, silent = false) => {
+  // Handler for saving Finance Record (Kas, Hutang, Piutang) - Instant local update + background Cloud sync
+  const handleSaveFinanceRecord = async (updated: FinanceRecord, _silent = false) => {
+    setFinance(updated);
     try {
-      markCloudSaving();
-      await saveFinanceRecordToFirestore(updated);
-      setFinance(updated);
-      markCloudSynced();
-      if (!silent) {
-        showToast('Catatan Keuangan otomatis tersimpan ke Firebase Cloud!', 'success');
-      }
-    } catch (err) {
-      console.error(err);
-      setCloudSyncStatus('error');
-      showToast('Gagal menyimpan data keuangan ke Firebase Cloud', 'alert');
-      throw err;
+      localStorage.setItem('mart_finance_backup_v1', JSON.stringify(updated));
+    } catch {
+      // ignore
     }
+    enqueueBackgroundSync(
+      async () => {
+        await saveFinanceRecordToFirestore(updated);
+      },
+      () => {
+        showToast('Gagal menyinkronkan data keuangan ke Cloud', 'alert');
+      }
+    );
   };
 
   // Default cursor placement on the barcode search input when entering workspace, returning to opname tab, or closing modals
@@ -792,20 +885,21 @@ export default function App() {
       setItems(nextItems);
       setActiveCountingItemId(item.id);
       if (soundEnabled) playScanSuccessSound();
-      if (matchingItems.length === 1) {
-        showToast(`[Hardware Scanner] +1 ${item.namaBarang} (Total: ${newQty} pcs)`, 'success');
-      }
 
-      try {
-        markCloudSaving();
+      enqueueBackgroundSync(async () => {
         const txResult = await saveQuantityUpdateToFirestore({
           itemId: item.id,
           activeUser: cleanUser,
           mode: 'add',
           inputValue: 1,
           fallbackItem: item,
+          clientUpdatedAt: now,
         });
-        setItems((prev) => prev.map((i) => (i.id === item.id ? txResult.updatedItem : i)));
+        if (txResult.updatedItem.quantity !== updatedItem.quantity) {
+          const synced = itemsRef.current.map((i) => (i.id === item.id ? txResult.updatedItem : i));
+          itemsRef.current = synced;
+          setItems(synced);
+        }
         const log: ScanAuditLog = {
           id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
           itemId: item.id,
@@ -821,14 +915,9 @@ export default function App() {
           timestamp: txResult.updatedItem.updatedAt,
         };
         await saveLogToFirestore(log);
-        markCloudSynced();
-      } catch (err) {
-        console.error('Scan save error:', err);
-        setCloudSyncStatus('error');
-      }
+      });
     } else {
       if (soundEnabled) playScanWarningSound();
-      showToast(`[Hardware Scanner] Kode "${trimmed}" belum terdaftar!`, 'alert');
       const candidates = extractScanCandidates(trimmed);
       setPrefilledBarcode(candidates[0] || trimmed);
       setEditingItem(null);
@@ -885,40 +974,38 @@ export default function App() {
       setItems(nextItems);
       setActiveCountingItemId(local.id);
       if (soundEnabled) playScanSuccessSound();
-      showToast(`+1 ${local.namaBarang} (Total: ${newQty} pcs)`, 'success');
 
-      // Fire atomic Cloud transaction in background so scanner stays 100% responsive for rapid scans
-      markCloudSaving();
-      saveQuantityUpdateToFirestore({
-        itemId: local.id,
-        activeUser: cleanUser,
-        mode: 'add',
-        inputValue: 1,
-        fallbackItem: local,
-      })
-        .then(async (txResult) => {
-          setItems((prev) => prev.map((i) => (i.id === local.id ? txResult.updatedItem : i)));
-          const log: ScanAuditLog = {
-            id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            itemId: local.id,
-            sku: local.sku,
-            namaBarang: local.namaBarang,
-            barcode: local.barcode,
-            user: cleanUser,
-            action: 'SCAN_INCREMENT',
-            previousQty: txResult.previousQty,
-            newQty: txResult.newQty,
-            delta: txResult.delta,
-            notes: local.keterangan,
-            timestamp: txResult.updatedItem.updatedAt,
-          };
-          await saveLogToFirestore(log);
-          markCloudSynced();
-        })
-        .catch((err) => {
-          console.error('Camera increment save error:', err);
-          setCloudSyncStatus('error');
+      // Fire atomic Cloud transaction in sequential background queue so scanner stays 100% responsive
+      enqueueBackgroundSync(async () => {
+        const txResult = await saveQuantityUpdateToFirestore({
+          itemId: local.id,
+          activeUser: cleanUser,
+          mode: 'add',
+          inputValue: 1,
+          fallbackItem: local,
+          clientUpdatedAt: now,
         });
+        if (txResult.updatedItem.quantity !== updatedItem.quantity) {
+          const synced = itemsRef.current.map((i) => (i.id === local.id ? txResult.updatedItem : i));
+          itemsRef.current = synced;
+          setItems(synced);
+        }
+        const log: ScanAuditLog = {
+          id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+          itemId: local.id,
+          sku: local.sku,
+          namaBarang: local.namaBarang,
+          barcode: local.barcode,
+          user: cleanUser,
+          action: 'SCAN_INCREMENT',
+          previousQty: txResult.previousQty,
+          newQty: txResult.newQty,
+          delta: txResult.delta,
+          notes: local.keterangan,
+          timestamp: txResult.updatedItem.updatedAt,
+        };
+        await saveLogToFirestore(log);
+      });
 
       return { success: true, item: updatedItem };
     } else {
@@ -950,9 +1037,6 @@ export default function App() {
         searchInputRef.current?.blur();
         setCalcTargetItem(exactMatch);
         setIsGlobalCalcOpen(true);
-        showToast(`[Kalkulator] ${exactMatch.namaBarang} siap dihitung.`, 'info');
-      } else {
-        showToast(`[Aktif] ${exactMatch.namaBarang} dimuat di Kalkulator Box.`, 'success');
       }
       setSearchQuery('');
       return;
@@ -968,12 +1052,6 @@ export default function App() {
     if (partialMatches.length > 0) {
       setActiveCountingItemId(partialMatches[0].id);
       if (soundEnabled) playScanSuccessSound();
-      showToast(
-        partialMatches.length === 1
-          ? `Ditemukan: ${partialMatches[0].namaBarang}`
-          : `Ditemukan ${partialMatches.length} barang untuk "${query}"`,
-        'success'
-      );
       return;
     }
 
@@ -986,7 +1064,6 @@ export default function App() {
       /^(sku|bar)[-_]?\d+/i.test(query);
 
     if (isLikelyBarcodeOrQr) {
-      showToast(`Kode "${query}" belum terdaftar. Tambahkan sebagai barang baru?`, 'alert');
       setPrefilledBarcode(candidates[0] || query);
       setEditingItem(null);
       setIsItemFormOpen(true);
@@ -994,110 +1071,6 @@ export default function App() {
       showToast(`Barang "${query}" tidak ditemukan di katalog.`, 'alert');
     }
   };
-
-  // Quick adjust quantity via table buttons (+1 / -1) with 0ms optimistic update & burst coalescing to Firebase Cloud
-  const activeUserRef = useRef(activeUser);
-  activeUserRef.current = activeUser;
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
-
-  const handleQuickDelta = useCallback((itemId: string, delta: number) => {
-    const user = (activeUserRef.current || 'Petugas').trim().toUpperCase();
-    const now = new Date().toISOString();
-
-    if (soundEnabledRef.current) {
-      playScanSuccessSound();
-    }
-
-    setItems((prevItems) => {
-      let updatedItem: InventoryItem | null = null;
-      let prevQty = 0;
-
-      const nextItems = prevItems.map((i) => {
-        if (i.id !== itemId) return i;
-        prevQty = i.quantity || 0;
-        const newQty = Math.max(0, prevQty + delta);
-        const applied = newQty - prevQty;
-        const nextUserCounts: Record<string, number> = { ...(i.userCounts || {}) };
-        if (prevQty > 0 && Object.keys(nextUserCounts).length === 0 && i.lastUpdatedBy) {
-          nextUserCounts[i.lastUpdatedBy.trim().toUpperCase()] = prevQty;
-        }
-        const userTotal = Math.max(0, (nextUserCounts[user] || 0) + applied);
-        if (userTotal > 0) nextUserCounts[user] = userTotal;
-        else delete nextUserCounts[user];
-
-        updatedItem = {
-          ...i,
-          quantity: newQty,
-          lastUpdatedBy: user,
-          userCounts: nextUserCounts,
-          updatedAt: now,
-        };
-        return updatedItem;
-      });
-
-      if (!updatedItem) return prevItems;
-
-      const existingPending = pendingDeltaMapRef.current.get(itemId);
-      if (existingPending) {
-        clearTimeout(existingPending.timer);
-      }
-
-      const initialQty = existingPending ? existingPending.initialQty : prevQty;
-      const finalItem = updatedItem as InventoryItem;
-
-      const timer = setTimeout(async () => {
-        const entry = pendingDeltaMapRef.current.get(itemId);
-        pendingDeltaMapRef.current.delete(itemId);
-        if (!entry) return;
-
-        const netDelta = entry.latestItem.quantity - entry.initialQty;
-        if (netDelta === 0) return;
-
-        try {
-          markCloudSaving();
-          const txResult = await saveQuantityUpdateToFirestore({
-            itemId: entry.latestItem.id,
-            activeUser: entry.user,
-            mode: 'add',
-            inputValue: netDelta,
-            fallbackItem: entry.latestItem,
-          });
-          setItems((prev) =>
-            prev.map((i) => (i.id === entry.latestItem.id ? txResult.updatedItem : i))
-          );
-          const log: ScanAuditLog = {
-            id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            itemId: entry.latestItem.id,
-            sku: entry.latestItem.sku,
-            namaBarang: entry.latestItem.namaBarang,
-            barcode: entry.latestItem.barcode,
-            user: entry.user,
-            action: txResult.delta > 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
-            previousQty: txResult.previousQty,
-            newQty: txResult.newQty,
-            delta: txResult.delta,
-            notes: entry.latestItem.keterangan,
-            timestamp: txResult.updatedItem.updatedAt,
-          };
-          await saveLogToFirestore(log);
-          markCloudSynced();
-        } catch (err) {
-          console.error('Quick delta error:', err);
-          setCloudSyncStatus('error');
-        }
-      }, 160);
-
-      pendingDeltaMapRef.current.set(itemId, {
-        initialQty,
-        latestItem: finalItem,
-        user,
-        timer,
-      });
-
-      return nextItems;
-    });
-  }, [markCloudSaving, markCloudSynced]);
 
   // Save new or edited item directly to Firebase Cloud
   const handleSaveItem = async (
@@ -1160,49 +1133,64 @@ export default function App() {
               userCounts: nextUserCounts,
               updatedAt: now,
             };
-            setItems((prev) => prev.map((i) => (i.id === updatedMetadataItem.id ? updatedMetadataItem : i)));
-            markCloudSaving();
-            const txResult = await saveQuantityUpdateToFirestore({
-              itemId: itemData.id,
-              activeUser: cleanUser,
-              mode: 'add',
-              inputValue: addedByUser,
-              notes: updatedMetadataItem.keterangan,
-              isiPerDus: resolvedIsiPerDus,
-              isiPerPack: resolvedIsiPerPack,
-              metadataUpdates: {
-                sku: updatedMetadataItem.sku,
-                namaBarang: updatedMetadataItem.namaBarang,
-                barcode: updatedMetadataItem.barcode,
-                kategori: updatedMetadataItem.kategori,
-                satuan: updatedMetadataItem.satuan,
-                quantitySystem: updatedMetadataItem.quantitySystem,
-                stokAwal: updatedMetadataItem.stokAwal,
-                stokMinimum: updatedMetadataItem.stokMinimum,
-                hargaModal: updatedMetadataItem.hargaModal,
-                hargaJual: updatedMetadataItem.hargaJual,
-                status: updatedMetadataItem.status,
-                keterangan: updatedMetadataItem.keterangan,
+            const updatedList = itemsRef.current.map((i) =>
+              i.id === updatedMetadataItem.id ? updatedMetadataItem : i
+            );
+            itemsRef.current = updatedList;
+            setItems(updatedList);
+            enqueueBackgroundSync(
+              async () => {
+                const txResult = await saveQuantityUpdateToFirestore({
+                  itemId: itemData.id!,
+                  activeUser: cleanUser,
+                  mode: 'add',
+                  inputValue: addedByUser,
+                  notes: updatedMetadataItem.keterangan,
+                  isiPerDus: resolvedIsiPerDus,
+                  isiPerPack: resolvedIsiPerPack,
+                  clientUpdatedAt: now,
+                  metadataUpdates: {
+                    sku: updatedMetadataItem.sku,
+                    namaBarang: updatedMetadataItem.namaBarang,
+                    barcode: updatedMetadataItem.barcode,
+                    kategori: updatedMetadataItem.kategori,
+                    satuan: updatedMetadataItem.satuan,
+                    quantitySystem: updatedMetadataItem.quantitySystem,
+                    stokAwal: updatedMetadataItem.stokAwal,
+                    stokMinimum: updatedMetadataItem.stokMinimum,
+                    hargaModal: updatedMetadataItem.hargaModal,
+                    hargaJual: updatedMetadataItem.hargaJual,
+                    status: updatedMetadataItem.status,
+                    keterangan: updatedMetadataItem.keterangan,
+                  },
+                  fallbackItem: updatedMetadataItem,
+                });
+                if (txResult.updatedItem.quantity !== updatedMetadataItem.quantity) {
+                  const synced = itemsRef.current.map((i) =>
+                    i.id === updatedMetadataItem.id ? txResult.updatedItem : i
+                  );
+                  itemsRef.current = synced;
+                  setItems(synced);
+                }
+                await saveLogToFirestore({
+                  id: `log-${Date.now()}`,
+                  itemId: updatedMetadataItem.id,
+                  sku: updatedMetadataItem.sku,
+                  namaBarang: updatedMetadataItem.namaBarang,
+                  barcode: updatedMetadataItem.barcode,
+                  user: cleanUser,
+                  action: 'UPDATE_ITEM',
+                  previousQty: txResult.previousQty,
+                  newQty: txResult.newQty,
+                  delta: txResult.delta,
+                  notes: updatedMetadataItem.keterangan || `Tambah stok +${txResult.delta} via Edit Barang`,
+                  timestamp: txResult.updatedItem.updatedAt,
+                });
               },
-              fallbackItem: updatedMetadataItem,
-            });
-            setItems((prev) => prev.map((i) => (i.id === updatedMetadataItem.id ? txResult.updatedItem : i)));
-            await saveLogToFirestore({
-              id: `log-${Date.now()}`,
-              itemId: updatedMetadataItem.id,
-              sku: updatedMetadataItem.sku,
-              namaBarang: updatedMetadataItem.namaBarang,
-              barcode: updatedMetadataItem.barcode,
-              user: cleanUser,
-              action: 'UPDATE_ITEM',
-              previousQty: txResult.previousQty,
-              newQty: txResult.newQty,
-              delta: txResult.delta,
-              notes: updatedMetadataItem.keterangan || `Tambah stok +${txResult.delta} via Edit Barang`,
-              timestamp: txResult.updatedItem.updatedAt,
-            });
-            markCloudSynced();
-            showToast(`+${txResult.delta} ${updatedMetadataItem.namaBarang} ditambahkan (${txResult.previousQty} → ${txResult.newQty} pcs)`, 'success');
+              () => {
+                showToast('Gagal menyinkronkan pembaruan barang ke Cloud.', 'alert');
+              }
+            );
             return true;
           }
           if (newQty === 0) {
@@ -1240,8 +1228,32 @@ export default function App() {
           updatedAt: now,
         };
 
+        // Skip redundant Firestore write if editing an item produced zero field changes
+        if (
+          existing &&
+          !qtyChanged &&
+          updatedItem.sku === (existing.sku || '').trim().toUpperCase() &&
+          updatedItem.namaBarang === (existing.namaBarang || '').trim() &&
+          updatedItem.barcode === (existing.barcode || '').trim() &&
+          updatedItem.kategori === (existing.kategori || 'Umum') &&
+          updatedItem.satuan === (existing.satuan || 'pcs') &&
+          updatedItem.isiPerDus === existing.isiPerDus &&
+          updatedItem.isiPerPack === existing.isiPerPack &&
+          updatedItem.quantitySystem === (existing.quantitySystem || 0) &&
+          updatedItem.stokAwal === (existing.stokAwal ?? existing.quantitySystem ?? 0) &&
+          updatedItem.stokMinimum === (existing.stokMinimum ?? 5) &&
+          updatedItem.hargaModal === (existing.hargaModal || 0) &&
+          updatedItem.hargaJual === (existing.hargaJual || 0) &&
+          updatedItem.status === (existing.status || 'AKTIF') &&
+          updatedItem.keterangan === (existing.keterangan || '')
+        ) {
+          return true;
+        }
+
         // Instant Optimistic Update
-        setItems((prev) => prev.map((i) => (i.id === updatedItem.id ? updatedItem : i)));
+        const nextUpdated = itemsRef.current.map((i) => (i.id === updatedItem.id ? updatedItem : i));
+        itemsRef.current = nextUpdated;
+        setItems(nextUpdated);
 
         const log: ScanAuditLog = {
           id: `log-${Date.now()}`,
@@ -1258,11 +1270,15 @@ export default function App() {
           timestamp: now,
         };
 
-        markCloudSaving();
-        await saveItemToFirestore(updatedItem);
-        await saveLogToFirestore(log);
-        markCloudSynced();
-        showToast(`Barang ${updatedItem.namaBarang} berhasil diperbarui di Cloud.`, 'success');
+        enqueueBackgroundSync(
+          async () => {
+            await saveItemToFirestore(updatedItem);
+            await saveLogToFirestore(log);
+          },
+          () => {
+            showToast('Gagal menyinkronkan perubahan barang ke Cloud.', 'alert');
+          }
+        );
         return true;
       } else {
         const cleanSku = (
@@ -1301,7 +1317,9 @@ export default function App() {
         };
 
         // Instant Optimistic Update
-        setItems((prev) => [newItem, ...prev]);
+        const nextAdded = [newItem, ...itemsRef.current];
+        itemsRef.current = nextAdded;
+        setItems(nextAdded);
 
         const log: ScanAuditLog = {
           id: `log-${Date.now()}`,
@@ -1318,22 +1336,26 @@ export default function App() {
           timestamp: now,
         };
 
-        markCloudSaving();
-        await saveItemToFirestore(newItem);
-        await saveLogToFirestore(log);
-        markCloudSynced();
-        showToast(`Barang baru ${newItem.namaBarang} berhasil ditambahkan ke Cloud.`, 'success');
+        enqueueBackgroundSync(
+          async () => {
+            await saveItemToFirestore(newItem);
+            await saveLogToFirestore(log);
+          },
+          () => {
+            showToast('Gagal menyinkronkan barang baru ke Cloud.', 'alert');
+          }
+        );
         return true;
       }
     } catch (err) {
       console.error('Error saving item:', err);
       setCloudSyncStatus('error');
-      showToast('Gagal menyimpan barang ke Firebase Cloud.', 'alert');
+      showToast('Gagal menyimpan barang.', 'alert');
       return false;
     }
   };
 
-  // Delete item with in-app confirmation directly in Firebase Cloud
+  // Delete item with in-app confirmation directly in Firebase Cloud (background sync)
   const handleDeleteItem = (item: InventoryItem) => {
     setDeleteConfirmItem(item);
   };
@@ -1344,10 +1366,11 @@ export default function App() {
     setDeleteConfirmItem(null);
 
     // Instant Optimistic Update
-    setItems((prev) => prev.filter((i) => i.id !== item.id));
+    const nextAfterDelete = itemsRef.current.filter((i) => i.id !== item.id);
+    itemsRef.current = nextAfterDelete;
+    setItems(nextAfterDelete);
 
-    try {
-      markCloudSaving();
+    enqueueBackgroundSync(async () => {
       await deleteItemFromFirestore(item.id);
       const log: ScanAuditLog = {
         id: `log-${Date.now()}`,
@@ -1364,12 +1387,7 @@ export default function App() {
         timestamp: new Date().toISOString(),
       };
       await saveLogToFirestore(log);
-      markCloudSynced();
-      showToast(`Barang ${item.namaBarang} telah dihapus dari Cloud.`, 'alert');
-    } catch (err) {
-      console.error('Error deleting item:', err);
-      setCloudSyncStatus('error');
-    }
+    });
   };
 
   // Debounced auto-save for Isi/Box (Quantity per dus) & Isi/RTG·Pack edits directly to Cloud Firestore
@@ -1400,27 +1418,22 @@ export default function App() {
         )
       );
 
-      const timer = setTimeout(async () => {
+      const timer = setTimeout(() => {
         pendingIsiMapRef.current.delete(itemId);
         const latestItem = itemsRef.current.find((i) => i.id === itemId);
         if (!latestItem) return;
-        try {
-          markCloudSaving();
+        enqueueBackgroundSync(async () => {
           await saveItemToFirestore({
             ...latestItem,
             isiPerDus: safeIsi,
             updatedAt: new Date().toISOString(),
           });
-          markCloudSynced();
-        } catch (err) {
-          console.error('Error saving isiPerDus:', err);
-          setCloudSyncStatus('error');
-        }
-      }, 420);
+        });
+      }, 1200);
 
       pendingIsiMapRef.current.set(itemId, timer);
     },
-    [markCloudSaving, markCloudSynced]
+    [enqueueBackgroundSync]
   );
 
   const handleSaveItemIsiPerPack = useCallback(
@@ -1447,27 +1460,22 @@ export default function App() {
         )
       );
 
-      const timer = setTimeout(async () => {
+      const timer = setTimeout(() => {
         pendingIsiPackMapRef.current.delete(itemId);
         const latestItem = itemsRef.current.find((i) => i.id === itemId);
         if (!latestItem) return;
-        try {
-          markCloudSaving();
+        enqueueBackgroundSync(async () => {
           await saveItemToFirestore({
             ...latestItem,
             isiPerPack: safeIsiPack,
             updatedAt: new Date().toISOString(),
           });
-          markCloudSynced();
-        } catch (err) {
-          console.error('Error saving isiPerPack:', err);
-          setCloudSyncStatus('error');
-        }
-      }, 420);
+        });
+      }, 1200);
 
       pendingIsiPackMapRef.current.set(itemId, timer);
     },
-    [markCloudSaving, markCloudSynced]
+    [enqueueBackgroundSync]
   );
 
   // Save Quick Adjust / Calculator / Scanner quantity directly to Firebase Cloud.
@@ -1563,70 +1571,52 @@ export default function App() {
       setItems(nextItems);
       if (soundEnabled) playScanSuccessSound();
 
-      if (resolvedMode === 'add') {
-        if (signedInput < 0) {
-          showToast(
-            `${appliedDelta} ${target.namaBarang} dikurangi (${prevQty} → ${optimisticNewQty} pcs).`,
-            'success'
-          );
-        } else {
-          showToast(
-            `+${signedInput} ${target.namaBarang} ditambahkan (${prevQty} → ${optimisticNewQty} pcs).`,
-            'success'
-          );
-        }
-      } else {
-        showToast(`Stok fisik ${target.namaBarang} diset ke ${optimisticNewQty} pcs.`, 'success');
-      }
-
-      markCloudSaving();
-      saveQuantityUpdateToFirestore({
-        itemId,
-        activeUser: cleanUser,
-        mode: resolvedMode,
-        inputValue: signedInput,
-        expectedBaseQty: prevQty,
-        notes:
-          resolvedMode === 'add' && notes
-            ? `[${signedInput < 0 ? `Kurang ${appliedDelta}` : `Tambah +${signedInput}`} oleh ${cleanUser}] ${notes}`
-            : notes,
-        isiPerDus: resolvedIsiPerDus,
-        isiPerPack: resolvedIsiPerPack,
-        fallbackItem: target,
-      })
-        .then(async (txResult) => {
+      // Queue Firestore atomic transaction + audit log in background so input UI stays instant & calm
+      enqueueBackgroundSync(async () => {
+        const txResult = await saveQuantityUpdateToFirestore({
+          itemId,
+          activeUser: cleanUser,
+          mode: resolvedMode,
+          inputValue: signedInput,
+          expectedBaseQty: prevQty,
+          clientUpdatedAt: now,
+          notes:
+            resolvedMode === 'add' && notes
+              ? `[${signedInput < 0 ? `Kurang ${appliedDelta}` : `Tambah +${signedInput}`} oleh ${cleanUser}] ${notes}`
+              : notes,
+          isiPerDus: resolvedIsiPerDus,
+          isiPerPack: resolvedIsiPerPack,
+          fallbackItem: target,
+        });
+        if (txResult.updatedItem.quantity !== updatedItem.quantity) {
           const synced = itemsRef.current.map((i) =>
             i.id === itemId ? txResult.updatedItem : i
           );
           itemsRef.current = synced;
           setItems(synced);
+        }
 
-          const log: ScanAuditLog = {
-            id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            itemId: target.id,
-            sku: target.sku,
-            namaBarang: target.namaBarang,
-            barcode: target.barcode,
-            user: cleanUser,
-            action: txResult.wasMergedAdditive && txResult.delta >= 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
-            previousQty: txResult.previousQty,
-            newQty: txResult.newQty,
-            delta: txResult.delta,
-            notes:
-              txResult.wasMergedAdditive
-                ? txResult.delta < 0
-                  ? `Kurangi ${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
-                  : `Tambah +${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
-                : notes || target.keterangan,
-            timestamp: txResult.updatedItem.updatedAt,
-          };
-          await saveLogToFirestore(log);
-          markCloudSynced();
-        })
-        .catch((err) => {
-          console.error('Error quick adjust:', err);
-          setCloudSyncStatus('error');
-        });
+        const log: ScanAuditLog = {
+          id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+          itemId: target.id,
+          sku: target.sku,
+          namaBarang: target.namaBarang,
+          barcode: target.barcode,
+          user: cleanUser,
+          action: txResult.wasMergedAdditive && txResult.delta >= 0 ? 'SCAN_INCREMENT' : 'SET_QUANTITY',
+          previousQty: txResult.previousQty,
+          newQty: txResult.newQty,
+          delta: txResult.delta,
+          notes:
+            txResult.wasMergedAdditive
+              ? txResult.delta < 0
+                ? `Kurangi ${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
+                : `Tambah +${txResult.delta} pcs (${txResult.previousQty} → ${txResult.newQty})${notes ? ` · ${notes}` : ''}`
+              : notes || target.keterangan,
+          timestamp: txResult.updatedItem.updatedAt,
+        };
+        await saveLogToFirestore(log);
+      });
 
       return true;
     } catch (err) {
@@ -1636,7 +1626,7 @@ export default function App() {
     }
   };
 
-  // Add new user directly to Firebase Cloud
+  // Add new user immediately + sync to Firebase Cloud in background
   const handleAddUser = async (name: string, role: string, color?: string): Promise<boolean> => {
     try {
       const cleanName = name.trim().toUpperCase();
@@ -1652,10 +1642,18 @@ export default function App() {
         color: assignedColor,
         createdAt: new Date().toISOString(),
       };
-      markCloudSaving();
-      await saveUserToFirestore(newUser);
-      markCloudSynced();
-      showToast(`Petugas baru "${cleanName}" berhasil didaftarkan di Cloud.`, 'success');
+      setUsers((prev) => {
+        const merged = mergeUsersWithDefaults([...prev, newUser], INITIAL_USERS);
+        try {
+          localStorage.setItem('mart_users_backup_v1', JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        return merged;
+      });
+      enqueueBackgroundSync(async () => {
+        await saveUserToFirestore(newUser);
+      });
       handleSelectActiveUser(cleanName);
       return true;
     } catch {
@@ -1828,14 +1826,26 @@ export default function App() {
     try {
       markCloudSaving();
       const now = new Date().toISOString();
-      const resetItems: InventoryItem[] = items.map((i) => ({
-        ...i,
-        quantity: 0,
-        userCounts: {},
-        lastUpdatedBy: activeUser,
-        updatedAt: now,
-      }));
-      await batchSaveItemsToFirestore(resetItems);
+      const changedResetItems: InventoryItem[] = [];
+      const allResetItems: InventoryItem[] = items.map((i) => {
+        const hasCounts =
+          (i.quantity || 0) !== 0 ||
+          (i.userCounts && Object.keys(i.userCounts).length > 0);
+        if (!hasCounts) return i;
+        const resetItem: InventoryItem = {
+          ...i,
+          quantity: 0,
+          userCounts: {},
+          lastUpdatedBy: activeUser,
+          updatedAt: now,
+        };
+        changedResetItems.push(resetItem);
+        return resetItem;
+      });
+      setItems(allResetItems);
+      if (changedResetItems.length > 0) {
+        await batchSaveItemsToFirestore(changedResetItems);
+      }
       const resetLog: ScanAuditLog = {
         id: `log-${Date.now()}`,
         itemId: 'all',
@@ -2108,11 +2118,11 @@ export default function App() {
         hasEnteredWorkspace ? 'h-dvh overflow-hidden' : 'min-h-dvh overflow-y-auto'
       } bg-[#faf8ff] dark:bg-slate-950 text-[#131b2e] dark:text-slate-100 flex flex-col font-sans transition-colors duration-150`}
     >
-      {/* Real-time floating toast (positioned above mobile bottom dock & non-blocking wrapper) */}
-      {liveToast && (
+      {/* Non-intrusive alert toast (suppressed while an input modal is open so popups never shift) */}
+      {liveToast && !isAnyModalActive && (
         <div className="fixed bottom-24 md:bottom-5 right-3 sm:right-5 left-3 sm:left-auto z-50 flex justify-end pointer-events-none">
           <div
-            className={`pointer-events-auto px-4 py-3 rounded-lg shadow-xl border text-xs font-medium flex items-center gap-2.5 transition-all max-w-sm ${
+            className={`pointer-events-auto px-4 py-2.5 rounded-lg shadow-lg border text-xs font-medium flex items-center gap-2.5 max-w-sm ${
               liveToast.type === 'success'
                 ? 'bg-emerald-900 text-white border-emerald-700'
                 : liveToast.type === 'alert'
@@ -2234,7 +2244,6 @@ export default function App() {
           onOpenDuplicateModal={() => setIsDuplicateModalOpen(true)}
           showResetButton={showResetButton}
           onResetSession={handleResetSession}
-          onQuickDelta={handleQuickDelta}
           onQuickAdjust={handleRowQuickAdjust}
           onOpenCalcItem={handleRowOpenCalc}
           onEditItem={handleRowEdit}
@@ -2261,29 +2270,21 @@ export default function App() {
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
-                      cloudSyncStatus === 'saving'
-                        ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
-                        : cloudSyncStatus === 'error'
+                      cloudSyncStatus === 'error'
                         ? 'bg-[#ffdad6] dark:bg-rose-950/70 text-[#ba1a1a] dark:text-rose-300'
                         : 'bg-[#eaedff] dark:bg-slate-800 text-[#006243] dark:text-emerald-400'
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        cloudSyncStatus === 'saving'
-                          ? 'bg-amber-500 animate-ping'
-                          : cloudSyncStatus === 'error'
+                        cloudSyncStatus === 'error'
                           ? 'bg-[#ba1a1a]'
                           : isCloudConnected
-                          ? 'bg-[#006243] dark:bg-emerald-400 animate-pulse'
+                          ? 'bg-[#006243] dark:bg-emerald-400'
                           : 'bg-slate-400'
                       }`}
                     />
-                    {cloudSyncStatus === 'saving'
-                      ? 'Menyimpan...'
-                      : cloudSyncStatus === 'error'
-                      ? 'Offline'
-                      : 'Online'}
+                    {cloudSyncStatus === 'error' ? 'Offline' : 'Online'}
                   </span>
                 </div>
               </div>
@@ -2587,7 +2588,6 @@ export default function App() {
                 onSaveCountingAdjust={handleSaveQuickAdjust}
                 onSaveIsiPerDus={handleSaveItemIsiPerDus}
                 onSaveIsiPerPack={handleSaveItemIsiPerPack}
-                onQuickDelta={handleQuickDelta}
                 onQuickAdjust={handleRowQuickAdjust}
                 onOpenCalc={handleRowOpenCalc}
                 onEditItem={handleRowEdit}
@@ -2916,7 +2916,7 @@ export default function App() {
       {/* 12.1 Display Options & Settings Modal (Works on Mobile, Tablet & PC) */}
       {isDisplayMenuOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
           onClick={() => setIsDisplayMenuOpen(false)}
         >
           <div

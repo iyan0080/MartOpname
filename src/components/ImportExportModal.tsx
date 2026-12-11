@@ -681,7 +681,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                           onClick={handleExecuteImport}
                           className="px-6 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg flex items-center gap-2 shadow-sm transition-colors"
                         >
-                          {isProcessing ? 'Menyimpan ke Cloud...' : `Terapkan & Simpan ke Cloud (${parsedPreview.length} Barang)`}
+                          {isProcessing ? 'Memproses...' : `Terapkan & Simpan (${parsedPreview.length} Barang)`}
                           <ArrowRight className="w-4 h-4" />
                         </button>
                       </div>

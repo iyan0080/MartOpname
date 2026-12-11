@@ -74,7 +74,6 @@ interface MobileOpnameWorkspaceProps {
   ) => Promise<boolean>;
   onSaveIsiPerDus?: (itemId: string, isiPerDus: number) => void;
   onSaveIsiPerPack?: (itemId: string, isiPerPack: number) => void;
-  onQuickDelta: (itemId: string, delta: number) => void;
   onQuickAdjust: (item: InventoryItem) => void;
   onOpenCalc: (item: InventoryItem) => void;
   onEditItem: (item: InventoryItem) => void;
@@ -143,7 +142,6 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   onSaveCountingAdjust,
   onSaveIsiPerDus,
   onSaveIsiPerPack,
-  onQuickDelta,
   onQuickAdjust,
   onOpenCalc,
   onEditItem,
@@ -203,8 +201,13 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   const isAdditiveStock = hasExistingStock(activeItem);
 
   const prevActiveUpdatedAtRef = useRef<string | null>(null);
+  const hasEditedCalcRef = useRef(false);
+  const setHasEditedCalcSync = (val: boolean) => {
+    hasEditedCalcRef.current = val;
+    setHasEditedCalc(val);
+  };
 
-  // Sync box/pack/ecer inputs when activeItem changes or when the same item is saved/updated
+  // Sync box/pack/ecer inputs when activeItem changes or when the same item is saved/updated (only if user is not mid-edit)
   useEffect(() => {
     const nextId = activeItem?.id ?? null;
     const nextUpdatedAt = activeItem?.updatedAt ?? null;
@@ -219,9 +222,9 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     prevActiveUpdatedAtRef.current = nextUpdatedAt;
 
     if (activeItem) {
-      if (idChanged || updatedAfterSave) {
+      if (idChanged || (updatedAfterSave && !hasEditedCalcRef.current)) {
         isiPackTouchedRef.current = false;
-        setHasEditedCalc(false);
+        setHasEditedCalcSync(false);
         setPendingNextTarget(null);
         setCalcOp('add');
         setJmlBox(0);
@@ -243,7 +246,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
       }
     } else {
       isiPackTouchedRef.current = false;
-      setHasEditedCalc(false);
+      setHasEditedCalcSync(false);
       setPendingNextTarget(null);
       setCalcOp('add');
       setJmlBox(0);
@@ -254,7 +257,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     }
   }, [activeItem?.id, activeItem?.updatedAt, activeItem?.isiPerDus, activeItem?.isiPerPack, cleanActiveUser]);
 
-  // Keep input at 0 when in additive mode and unedited so external +1/-1 updates never get doubled
+  // Keep input at 0 when in additive mode and unedited so external updates never get doubled
   useEffect(() => {
     if (!activeItem) return;
     if (!hasEditedCalc && jmlBox === 0 && jmlPack === 0) {
@@ -300,7 +303,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   );
 
   const applyFocusCountingCard = (item: InventoryItem) => {
-    setHasEditedCalc(false);
+    setHasEditedCalcSync(false);
     setPendingNextTarget(null);
     setCalcOp('add');
     onSelectCountingItem(item.id);
@@ -373,7 +376,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
     );
     setIsSavingActive(false);
     if (ok) {
-      setHasEditedCalc(false);
+      setHasEditedCalcSync(false);
       setPendingNextTarget(null);
       setCalcOp('add');
       setJmlBox(0);
@@ -452,7 +455,6 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                 item={item}
                 isDuplicateSku={duplicateAnalysis.duplicateSkus.has((item.sku || '').trim().toUpperCase())}
                 isDuplicateBarcode={Boolean(item.barcode && duplicateAnalysis.duplicateBarcodes.has(item.barcode.trim()))}
-                onQuickDelta={onQuickDelta}
                 onQuickAdjust={onQuickAdjust}
                 onOpenCalc={(target) => {
                   handleFocusCountingCard(target);
@@ -745,11 +747,6 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                 </button>
               </div>
             )}
-            {hasUnsavedCalc && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
-                Belum Disimpan
-              </span>
-            )}
           </div>
           {activeItem && (
             <button
@@ -802,7 +799,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                 type="button"
                 onClick={() => {
                   const next = pendingNextTarget;
-                  setHasEditedCalc(false);
+                  setHasEditedCalcSync(false);
                   setPendingNextTarget(null);
                   if (next.type === 'switch_item') {
                     applyFocusCountingCard(next.item);
@@ -963,7 +960,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox((v) => Math.max(0, v - 1));
                       }}
                       className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
@@ -976,7 +973,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                       min="0"
                       value={jmlBox}
                       onChange={(e) => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox(Math.max(0, parseInt(e.target.value, 10) || 0));
                       }}
                       className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
@@ -984,7 +981,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox((v) => v + 1);
                       }}
                       className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
@@ -1062,7 +1059,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlPack((v) => Math.max(0, v - 1));
                       }}
                       className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
@@ -1075,7 +1072,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                       min="0"
                       value={jmlPack}
                       onChange={(e) => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlPack(Math.max(0, parseInt(e.target.value, 10) || 0));
                       }}
                       className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
@@ -1083,7 +1080,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlPack((v) => v + 1);
                       }}
                       className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
@@ -1160,7 +1157,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHasEditedCalc(true);
+                      setHasEditedCalcSync(true);
                       setEcerLepas((v) => Math.max(0, v - 1));
                     }}
                     className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
@@ -1173,7 +1170,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     min="0"
                     value={ecerLepas}
                     onChange={(e) => {
-                      setHasEditedCalc(true);
+                      setHasEditedCalcSync(true);
                       setEcerLepas(Math.max(0, parseInt(e.target.value, 10) || 0));
                     }}
                     className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
@@ -1181,7 +1178,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHasEditedCalc(true);
+                      setHasEditedCalcSync(true);
                       setEcerLepas((v) => v + 1);
                     }}
                     className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
@@ -1280,7 +1277,7 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
               {isSavingActive ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Menyimpan ke Cloud...</span>
+                  <span>Menyimpan...</span>
                 </>
               ) : (
                 <>

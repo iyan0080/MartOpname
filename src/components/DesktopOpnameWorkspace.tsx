@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Barcode,
   QrCode,
@@ -62,7 +62,6 @@ interface DesktopOpnameWorkspaceProps {
   onOpenImportExport: () => void;
   onOpenDuplicateModal: () => void;
   onSaveCountingAdjust: (itemId: string, newQuantity: number, notes?: string) => Promise<boolean>;
-  onQuickDelta: (itemId: string, delta: number) => void;
   onQuickAdjust: (item: InventoryItem) => void;
   onOpenCalc: (item: InventoryItem) => void;
   onEditItem: (item: InventoryItem) => void;
@@ -116,7 +115,6 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   onOpenImportExport,
   onOpenDuplicateModal,
   onSaveCountingAdjust,
-  onQuickDelta,
   onQuickAdjust,
   onOpenCalc,
   onEditItem,
@@ -142,6 +140,14 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const [ecerLepas, setEcerLepas] = useState<number>(0);
   const [isSavingActive, setIsSavingActive] = useState(false);
   const [hasEditedCalc, setHasEditedCalc] = useState(false);
+  const hasEditedCalcRef = useRef(false);
+  const prevActiveIdRef = useRef<string | null>(null);
+  const prevActiveUpdatedAtRef = useRef<string | null>(null);
+  const setHasEditedCalcSync = (val: boolean) => {
+    hasEditedCalcRef.current = val;
+    setHasEditedCalc(val);
+  };
+
   const [calcOp, setCalcOp] = useState<'add' | 'subtract'>('add');
   const [pendingNextTarget, setPendingNextTarget] = useState<
     | { type: 'switch_item'; item: InventoryItem }
@@ -152,22 +158,40 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   const cleanActiveUser = (activeUser || 'Petugas').trim().toUpperCase();
   const isAdditiveStock = Boolean(activeItem && (activeItem.quantity || 0) > 0);
 
-  // Sync box & loose pcs to 0 when activeItem changes or after the same item is saved/updated
+  // Sync box & loose pcs to 0 when activeItem changes or after the same item is saved/updated (only if user is not mid-edit)
   useEffect(() => {
-    setHasEditedCalc(false);
-    setPendingNextTarget(null);
-    setCalcOp('add');
-    if (activeItem) {
+    const nextId = activeItem?.id ?? null;
+    const nextUpdatedAt = activeItem?.updatedAt ?? null;
+    const idChanged = prevActiveIdRef.current !== nextId;
+    const updatedAfterSave =
+      !idChanged &&
+      nextId !== null &&
+      prevActiveUpdatedAtRef.current !== null &&
+      nextUpdatedAt !== prevActiveUpdatedAtRef.current;
+
+    prevActiveIdRef.current = nextId;
+    prevActiveUpdatedAtRef.current = nextUpdatedAt;
+
+    if (!activeItem) {
+      setHasEditedCalcSync(false);
+      setPendingNextTarget(null);
+      setCalcOp('add');
+      setJmlBox(0);
+      setIsiPerBox(24);
+      setEcerLepas(0);
+      return;
+    }
+
+    if (idChanged || (updatedAfterSave && !hasEditedCalcRef.current)) {
+      setHasEditedCalcSync(false);
+      setPendingNextTarget(null);
+      setCalcOp('add');
       setJmlBox(0);
       setIsiPerBox(
         activeItem.isiPerDus && activeItem.isiPerDus > 0
           ? Math.max(1, Math.round(activeItem.isiPerDus))
           : getDefaultIsiPerBox(activeItem)
       );
-      setEcerLepas(0);
-    } else {
-      setJmlBox(0);
-      setIsiPerBox(24);
       setEcerLepas(0);
     }
   }, [activeItem?.id, activeItem?.updatedAt]);
@@ -203,7 +227,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     const ok = await onSaveCountingAdjust(activeItem.id, signedQty, note);
     setIsSavingActive(false);
     if (ok) {
-      setHasEditedCalc(false);
+      setHasEditedCalcSync(false);
       setPendingNextTarget(null);
       setCalcOp('add');
       setJmlBox(0);
@@ -228,7 +252,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
   };
 
   const applySelectItemIntoStation = (item: InventoryItem) => {
-    setHasEditedCalc(false);
+    setHasEditedCalcSync(false);
     setPendingNextTarget(null);
     setCalcOp('add');
     onSelectCountingItem(item.id);
@@ -309,7 +333,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
 
           <div className="mt-2 flex items-center justify-between px-0.5 text-[10px] font-mono">
             <div className="flex items-center gap-1.5 text-[#434655] dark:text-slate-400">
-              <span className="inline-block w-2 h-2 rounded-full bg-[#007d57] dark:bg-emerald-400 animate-pulse" />
+              <span className="inline-block w-2 h-2 rounded-full bg-[#007d57] dark:bg-emerald-400" />
               <span>Scanner Ready · Buffer Aktif</span>
             </div>
             <span className="text-[#737686] dark:text-slate-500">Tekan F2 atau Scan Handheld</span>
@@ -453,11 +477,6 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   </button>
                 </div>
               )}
-              {hasUnsavedCalc && (
-                <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
-                  Belum Disimpan
-                </span>
-              )}
             </div>
             <span className="text-[10px] font-semibold text-[#737686] dark:text-slate-400 uppercase">
               Pengisian Isi Per Dus
@@ -492,7 +511,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   type="button"
                   onClick={() => {
                     const next = pendingNextTarget;
-                    setHasEditedCalc(false);
+                    setHasEditedCalcSync(false);
                     setPendingNextTarget(null);
                     if (next.type === 'switch_item') {
                       applySelectItemIntoStation(next.item);
@@ -543,7 +562,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox((v) => Math.max(0, v - 1));
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -556,7 +575,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                       min="0"
                       value={jmlBox}
                       onChange={(e) => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox(Math.max(0, parseInt(e.target.value, 10) || 0));
                       }}
                       className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
@@ -564,7 +583,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setJmlBox((v) => v + 1);
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -587,7 +606,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setIsiPerBox((v) => Math.max(1, v - 1));
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -600,7 +619,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                       min="1"
                       value={isiPerBox}
                       onChange={(e) => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setIsiPerBox(Math.max(1, parseInt(e.target.value, 10) || 1));
                       }}
                       className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
@@ -608,7 +627,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setIsiPerBox((v) => v + 1);
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -631,7 +650,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setEcerLepas((v) => Math.max(0, v - 1));
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -644,7 +663,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                       min="0"
                       value={ecerLepas}
                       onChange={(e) => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setEcerLepas(Math.max(0, parseInt(e.target.value, 10) || 0));
                       }}
                       className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
@@ -652,7 +671,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setHasEditedCalc(true);
+                        setHasEditedCalcSync(true);
                         setEcerLepas((v) => v + 1);
                       }}
                       className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
@@ -719,7 +738,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                 {isSavingActive ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Menyimpan ke Cloud...</span>
+                    <span>Menyimpan...</span>
                   </>
                 ) : (
                   <>
@@ -898,7 +917,6 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     isDuplicateSku={duplicateAnalysis.duplicateSkus.has((item.sku || '').trim().toUpperCase())}
                     isDuplicateBarcode={Boolean(item.barcode && duplicateAnalysis.duplicateBarcodes.has(item.barcode.trim()))}
                     onSelectRow={selectItemIntoStation}
-                    onQuickDelta={onQuickDelta}
                     onQuickAdjust={onQuickAdjust}
                     onOpenCalc={onOpenCalc}
                     onEditItem={onEditItem}

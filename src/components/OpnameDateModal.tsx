@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, CheckCircle2, Clock, FileText, UserCheck, X, Cloud, Loader2 } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, FileText, UserCheck, X } from 'lucide-react';
 import { OpnameSession } from '../types/inventory.ts';
 
 interface OpnameDateModalProps {
@@ -27,6 +27,7 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
 
   const isHydratedRef = useRef(false);
   const autoSaveTimerRef = useRef<any>(null);
+  const lastCommittedSignatureRef = useRef<string>('');
   const latestValuesRef = useRef({ opnameDate, title, status, notes, picIyan, picHendri });
 
   useEffect(() => {
@@ -35,12 +36,26 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setOpnameDate(session.opnameDate || new Date().toISOString().split('T')[0]);
-      setTitle(session.title || 'Stok Opname Mart Santri');
-      setStatus(session.status || 'ongoing');
-      setNotes(session.notes || '');
-      setPicIyan(session.picIyan || 'IYAN');
-      setPicHendri(session.picHendri || 'HENDRI');
+      const nextDate = session.opnameDate || new Date().toISOString().split('T')[0];
+      const nextTitle = session.title || 'Stok Opname Mart Santri';
+      const nextStatus = session.status || 'ongoing';
+      const nextNotes = session.notes || '';
+      const nextPicIyan = session.picIyan || 'IYAN';
+      const nextPicHendri = session.picHendri || 'HENDRI';
+      setOpnameDate(nextDate);
+      setTitle(nextTitle);
+      setStatus(nextStatus);
+      setNotes(nextNotes);
+      setPicIyan(nextPicIyan);
+      setPicHendri(nextPicHendri);
+      lastCommittedSignatureRef.current = JSON.stringify({
+        opnameDate: nextDate,
+        title: nextTitle.trim(),
+        status: nextStatus,
+        notes: nextNotes.trim(),
+        picIyan: nextPicIyan.trim(),
+        picHendri: nextPicHendri.trim(),
+      });
       setSaveStatus('saved');
       setTimeout(() => {
         isHydratedRef.current = true;
@@ -52,7 +67,6 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
 
   const commitSession = useCallback(
     async (override?: Partial<OpnameSession>) => {
-      setSaveStatus('saving');
       const v = latestValuesRef.current;
       const updated: OpnameSession = {
         ...session,
@@ -66,8 +80,23 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
         updatedAt: new Date().toISOString(),
         ...override,
       };
+      const signature = JSON.stringify({
+        opnameDate: updated.opnameDate,
+        title: updated.title,
+        status: updated.status,
+        notes: updated.notes,
+        picIyan: updated.picIyan,
+        picHendri: updated.picHendri,
+      });
+      if (signature === lastCommittedSignatureRef.current) {
+        setSaveStatus('saved');
+        return;
+      }
+
+      setSaveStatus('saving');
       try {
         await onSaveSession(updated);
+        lastCommittedSignatureRef.current = signature;
         setSaveStatus('saved');
       } catch (err) {
         console.error('Auto-save session error:', err);
@@ -84,7 +113,7 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       commitSession();
-    }, 600);
+    }, 1500);
 
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -101,15 +130,15 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    await commitSession();
+    commitSession();
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/50">
@@ -118,33 +147,22 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
               <Calendar className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
                   Tentukan Tanggal & Sesi Opname
                 </h3>
-                {saveStatus === 'saving' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300/40 animate-pulse">
-                    <Loader2 className="w-3 h-3 animate-spin text-amber-600" />
-                    Menyimpan...
-                  </span>
-                )}
-                {saveStatus === 'saved' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/40">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                    Tersimpan di Cloud
-                  </span>
-                )}
                 {saveStatus === 'error' && (
-                  <span
+                  <button
+                    type="button"
                     onClick={() => commitSession()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/40 cursor-pointer shrink-0"
                   >
-                    Gagal (Coba Lagi)
-                  </span>
+                    Coba Lagi
+                  </button>
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Otomatis tersimpan ke Cloud Firestore setiap ada perubahan
+                Pengaturan tanggal dan tim pelaksana sesi opname
               </p>
             </div>
           </div>
@@ -289,11 +307,10 @@ export const OpnameDateModal: React.FC<OpnameDateModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saveStatus === 'saving'}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white rounded-xl text-xs font-semibold shadow-md shadow-blue-500/20 transition-all disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white rounded-xl text-xs font-semibold shadow-md shadow-blue-500/20 transition-all"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {saveStatus === 'saving' ? 'Menyimpan ke Cloud...' : 'Simpan & Tutup'}
+              Simpan & Tutup
             </button>
           </div>
         </form>

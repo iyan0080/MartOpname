@@ -7,6 +7,7 @@ import {
   persistentMultipleTabManager,
   getDocsFromCache,
   doc,
+  getDoc,
   getDocFromServer,
   collection,
   getDocs,
@@ -18,6 +19,7 @@ import {
   query,
   orderBy,
   limit,
+  where,
 } from 'firebase/firestore';
 import { InventoryItem, MartUser, ScanAuditLog, OpnameSession, FinanceRecord } from '../types/inventory.ts';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -161,11 +163,11 @@ export async function fetchItemsFromFirestore(): Promise<InventoryItem[]> {
   }
 }
 
-// Fetch all logs from Firestore
-export async function fetchLogsFromFirestore(): Promise<ScanAuditLog[]> {
+// Fetch recent logs from Firestore (on-demand when audit drawer is opened)
+export async function fetchLogsFromFirestore(maxLogs = 50): Promise<ScanAuditLog[]> {
   const path = 'logs';
   try {
-    const q = query(collection(db, path), orderBy('timestamp', 'desc'), limit(500));
+    const q = query(collection(db, path), orderBy('timestamp', 'desc'), limit(maxLogs));
     const snapshot = await getDocs(q);
     const logs: ScanAuditLog[] = [];
     snapshot.forEach((docSnap) => {
@@ -244,6 +246,7 @@ export interface QuantityTransactionParams {
   isiPerPack?: number;
   metadataUpdates?: Partial<InventoryItem>;
   fallbackItem?: InventoryItem;
+  clientUpdatedAt?: string;
 }
 
 export interface QuantityTransactionResult {
@@ -367,7 +370,7 @@ export async function saveQuantityUpdateToFirestore(
           ? Math.max(1, Math.round(Number(params.isiPerPack)))
           : baseData.isiPerPack;
 
-      const now = new Date().toISOString();
+      const now = params.clientUpdatedAt || new Date().toISOString();
       const meta = params.metadataUpdates || {};
       const updatedItem: InventoryItem = {
         ...baseData,
@@ -402,11 +405,58 @@ export async function saveQuantityUpdateToFirestore(
   }
 }
 
+export interface CatalogMeta {
+  resetAt?: string;
+  deletedItems?: { id: string; deletedAt: string }[];
+}
+
+const ITEMS_CACHE_STORAGE_KEY = 'mart_items_backup_v1';
+const ITEMS_SYNC_META_KEY = 'mart_items_sync_meta_v1';
+
+async function recordCatalogDeletion(itemId: string): Promise<void> {
+  try {
+    const metaRef = doc(db, 'settings', 'catalog_meta');
+    const snap = await getDoc(metaRef);
+    const existing = snap.exists() ? (snap.data() as CatalogMeta) : {};
+    const prevDeleted = Array.isArray(existing.deletedItems) ? existing.deletedItems : [];
+    const now = new Date().toISOString();
+    const updatedDeleted = [
+      ...prevDeleted.filter((d) => d && d.id !== itemId),
+      { id: itemId, deletedAt: now },
+    ].slice(-50);
+    await setDoc(
+      metaRef,
+      sanitizeForFirestore({
+        ...existing,
+        deletedItems: updatedDeleted,
+      })
+    );
+  } catch (err) {
+    console.warn('Could not update catalog_meta deletion marker:', err);
+  }
+}
+
+async function recordCatalogReset(): Promise<void> {
+  try {
+    const metaRef = doc(db, 'settings', 'catalog_meta');
+    await setDoc(
+      metaRef,
+      sanitizeForFirestore({
+        resetAt: new Date().toISOString(),
+        deletedItems: [],
+      })
+    );
+  } catch (err) {
+    console.warn('Could not update catalog_meta reset marker:', err);
+  }
+}
+
 // Delete item from Firestore
 export async function deleteItemFromFirestore(itemId: string): Promise<void> {
   const path = `items/${itemId}`;
   try {
     await deleteDoc(doc(db, 'items', itemId));
+    await recordCatalogDeletion(itemId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -474,52 +524,205 @@ export async function clearAllItemsFromFirestore(): Promise<void> {
   const path = 'items';
   try {
     const snap = await getDocs(collection(db, path));
-    if (snap.empty) return;
-    const docs = snap.docs;
-    const CHUNK_SIZE = 400;
-    for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
-      const chunk = docs.slice(i, i + CHUNK_SIZE);
-      const batch = writeBatch(db);
-      chunk.forEach((d) => {
-        batch.delete(d.ref);
-      });
-      await batch.commit();
+    if (!snap.empty) {
+      const docs = snap.docs;
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
+        const chunk = docs.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => {
+          batch.delete(d.ref);
+        });
+        await batch.commit();
+      }
     }
+    await recordCatalogReset();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
+function saveItemsLocalCache(items: InventoryItem[], lastFullSyncAt: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    let maxUpdatedAt = '';
+    for (const item of items) {
+      if (item.updatedAt && item.updatedAt > maxUpdatedAt) {
+        maxUpdatedAt = item.updatedAt;
+      }
+    }
+    localStorage.setItem(ITEMS_CACHE_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(
+      ITEMS_SYNC_META_KEY,
+      JSON.stringify({
+        hasFullBaseline: true,
+        lastFullSyncAt,
+        maxUpdatedAt,
+      })
+    );
+  } catch {
+    // If localStorage is full, drop sync meta so next cold load safely does full sync instead of partial delta
+    try {
+      localStorage.removeItem(ITEMS_SYNC_META_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function loadItemsLocalBaseline(): {
+  items: InventoryItem[];
+  lastFullSyncAt: string;
+  maxUpdatedAt: string;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const metaRaw = localStorage.getItem(ITEMS_SYNC_META_KEY);
+    const itemsRaw = localStorage.getItem(ITEMS_CACHE_STORAGE_KEY);
+    if (!metaRaw || !itemsRaw) return null;
+    const meta = JSON.parse(metaRaw);
+    const parsedItems = JSON.parse(itemsRaw);
+    if (!meta?.hasFullBaseline || !Array.isArray(parsedItems)) return null;
+    let maxUpdatedAt = typeof meta.maxUpdatedAt === 'string' ? meta.maxUpdatedAt : '';
+    for (const item of parsedItems) {
+      if (item?.updatedAt && item.updatedAt > maxUpdatedAt) {
+        maxUpdatedAt = item.updatedAt;
+      }
+    }
+    return {
+      items: parsedItems,
+      lastFullSyncAt: typeof meta.lastFullSyncAt === 'string' ? meta.lastFullSyncAt : '',
+      maxUpdatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Quota-efficient delta sync subscription for inventory items:
+// 1. Hydrates instantly from localStorage baseline (0 server reads on reload).
+// 2. Checks settings/catalog_meta (1 doc) for deletes or full resets.
+// 3. Only runs a full collection getDocs when no valid baseline exists or after a reset/replace.
+// 4. Listens with onSnapshot ONLY to items changed after maxUpdatedAt (where('updatedAt', '>', cursor)),
+//    preventing 30-minute idle reconnects from re-reading all catalog documents.
 export function subscribeToFirestoreItems(
   onUpdate: (items: InventoryItem[], isFromCache?: boolean) => void,
   onError?: (err: Error) => void
 ) {
   const path = 'items';
-  return onSnapshot(
-    collection(db, path),
-    (snapshot) => {
-      const items: InventoryItem[] = [];
-      snapshot.forEach((docSnap) => {
-        items.push(docSnap.data() as InventoryItem);
-      });
-      onUpdate(items, snapshot.metadata.fromCache);
-    },
-    (error) => {
-      // If server read fails (e.g. daily quota exceeded), try surfacing locally cached IndexedDB docs first
-      getDocsFromCache(collection(db, path))
-        .then((cachedSnap) => {
-          if (!cachedSnap.empty) {
-            const cachedItems: InventoryItem[] = [];
-            cachedSnap.forEach((docSnap) => {
-              cachedItems.push(docSnap.data() as InventoryItem);
-            });
-            if (cachedItems.length > 0) {
-              onUpdate(cachedItems, true);
-            }
-          }
-        })
-        .catch(() => {});
+  let disposed = false;
+  let unsubscribeDelta: (() => void) | null = null;
+  let unsubscribeMeta: (() => void) | null = null;
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const itemsMap = new Map<string, InventoryItem>();
+  let currentFullSyncAt = '';
+  let currentMaxUpdatedAt = '';
+  let isBootstrappingFull = false;
+
+  const schedulePersistCache = () => {
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      if (disposed) return;
+      saveItemsLocalCache(Array.from(itemsMap.values()), currentFullSyncAt || new Date().toISOString());
+    }, 350);
+  };
+
+  const emitMap = (isFromCache = false) => {
+    if (disposed) return;
+    onUpdate(Array.from(itemsMap.values()), isFromCache);
+  };
+
+  const attachDeltaListener = (cursor: string) => {
+    if (disposed) return;
+    if (unsubscribeDelta) {
+      unsubscribeDelta();
+      unsubscribeDelta = null;
+    }
+
+    const deltaQuery = cursor
+      ? query(collection(db, path), where('updatedAt', '>', cursor))
+      : collection(db, path);
+
+    let sentInitialServerAck = false;
+
+    unsubscribeDelta = onSnapshot(
+      deltaQuery,
+      (snapshot) => {
+        if (disposed) return;
+        let changed = false;
+        snapshot.docChanges().forEach((change) => {
+          const data = change.doc.data() as InventoryItem;
+          if (change.type === 'removed') {
+            if (itemsMap.delete(change.doc.id)) changed = true;
+          } else {
+            itemsMap.set(data.id || change.doc.id, data);
+            if (data.updatedAt && data.updatedAt > currentMaxUpdatedAt) {
+              currentMaxUpdatedAt = data.updatedAt;
+            }
+            changed = true;
+          }
+        });
+
+        const shouldAckServer = !snapshot.metadata.fromCache && !sentInitialServerAck;
+        if (shouldAckServer) {
+          sentInitialServerAck = true;
+        }
+
+        if (changed || shouldAckServer) {
+          emitMap(snapshot.metadata.fromCache);
+          if (changed && !snapshot.metadata.fromCache) {
+            schedulePersistCache();
+          }
+        }
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (err) {
+          if (onError && err instanceof Error) {
+            onError(err);
+          }
+        }
+      }
+    );
+  };
+
+  const runFullSync = async () => {
+    if (disposed || isBootstrappingFull) return;
+    isBootstrappingFull = true;
+    try {
+      const snap = await getDocs(collection(db, path));
+      if (disposed) return;
+      itemsMap.clear();
+      let maxUpdated = '';
+      snap.forEach((docSnap) => {
+        const item = docSnap.data() as InventoryItem;
+        itemsMap.set(item.id || docSnap.id, item);
+        if (item.updatedAt && item.updatedAt > maxUpdated) {
+          maxUpdated = item.updatedAt;
+        }
+      });
+      currentFullSyncAt = new Date().toISOString();
+      currentMaxUpdatedAt = maxUpdated;
+      saveItemsLocalCache(Array.from(itemsMap.values()), currentFullSyncAt);
+      emitMap(snap.metadata.fromCache);
+      attachDeltaListener(maxUpdated);
+    } catch (error) {
+      // Fallback to local IndexedDB cache if server quota exceeded
+      try {
+        const cachedSnap = await getDocsFromCache(collection(db, path));
+        if (!cachedSnap.empty && !disposed) {
+          itemsMap.clear();
+          cachedSnap.forEach((docSnap) => {
+            const item = docSnap.data() as InventoryItem;
+            itemsMap.set(item.id || docSnap.id, item);
+          });
+          emitMap(true);
+        }
+      } catch {
+        // ignore
+      }
       try {
         handleFirestoreError(error, OperationType.GET, path);
       } catch (err) {
@@ -527,8 +730,98 @@ export function subscribeToFirestoreItems(
           onError(err);
         }
       }
+    } finally {
+      isBootstrappingFull = false;
     }
-  );
+  };
+
+  const init = async () => {
+    const baseline = loadItemsLocalBaseline();
+    if (baseline && baseline.items.length > 0 && baseline.maxUpdatedAt) {
+      baseline.items.forEach((item) => {
+        if (item?.id) itemsMap.set(item.id, item);
+      });
+      currentFullSyncAt = baseline.lastFullSyncAt;
+      currentMaxUpdatedAt = baseline.maxUpdatedAt;
+      emitMap(true);
+
+      // Subscribe to lightweight 1-doc catalog_meta to handle remote deletes & resets
+      unsubscribeMeta = onSnapshot(
+        doc(db, 'settings', 'catalog_meta'),
+        (metaSnap) => {
+          if (disposed) return;
+          if (metaSnap.exists()) {
+            const meta = metaSnap.data() as CatalogMeta;
+            if (meta.resetAt && (!currentFullSyncAt || meta.resetAt > currentFullSyncAt)) {
+              void runFullSync();
+              return;
+            }
+            if (Array.isArray(meta.deletedItems) && meta.deletedItems.length > 0) {
+              let deletedAny = false;
+              meta.deletedItems.forEach((entry) => {
+                if (entry?.id && (!currentFullSyncAt || entry.deletedAt > currentFullSyncAt)) {
+                  if (itemsMap.delete(entry.id)) {
+                    deletedAny = true;
+                  }
+                }
+              });
+              if (deletedAny) {
+                currentFullSyncAt = new Date().toISOString();
+                emitMap(metaSnap.metadata.fromCache);
+                schedulePersistCache();
+              }
+            }
+          }
+          if (!unsubscribeDelta) {
+            attachDeltaListener(currentMaxUpdatedAt);
+          }
+        },
+        () => {
+          if (!unsubscribeDelta && !disposed) {
+            attachDeltaListener(currentMaxUpdatedAt);
+          }
+        }
+      );
+    } else {
+      await runFullSync();
+      if (!disposed) {
+        unsubscribeMeta = onSnapshot(
+          doc(db, 'settings', 'catalog_meta'),
+          (metaSnap) => {
+            if (disposed || !metaSnap.exists()) return;
+            const meta = metaSnap.data() as CatalogMeta;
+            if (meta.resetAt && (!currentFullSyncAt || meta.resetAt > currentFullSyncAt)) {
+              void runFullSync();
+              return;
+            }
+            if (Array.isArray(meta.deletedItems)) {
+              let deletedAny = false;
+              meta.deletedItems.forEach((entry) => {
+                if (entry?.id && (!currentFullSyncAt || entry.deletedAt > currentFullSyncAt)) {
+                  if (itemsMap.delete(entry.id)) deletedAny = true;
+                }
+              });
+              if (deletedAny) {
+                currentFullSyncAt = new Date().toISOString();
+                emitMap(metaSnap.metadata.fromCache);
+                schedulePersistCache();
+              }
+            }
+          },
+          () => {}
+        );
+      }
+    }
+  };
+
+  void init();
+
+  return () => {
+    disposed = true;
+    if (persistTimer) clearTimeout(persistTimer);
+    if (unsubscribeDelta) unsubscribeDelta();
+    if (unsubscribeMeta) unsubscribeMeta();
+  };
 }
 
 // Subscribe to real-time logs in Firestore
@@ -609,6 +902,27 @@ export function mergeUsersWithDefaults(cloudUsers: MartUser[], defaultUsers: Mar
   return merged;
 }
 
+// Fetch users once from Firestore (replaces permanent onSnapshot listener)
+export async function fetchUsersFromFirestore(): Promise<MartUser[]> {
+  const path = 'users';
+  try {
+    const snapshot = await getDocs(collection(db, path));
+    const users: MartUser[] = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data() as MartUser;
+      if (data && data.name) {
+        users.push({
+          ...data,
+          id: data.id || docSnap.id,
+        });
+      }
+    });
+    return users;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 // Subscribe to users in Firestore
 export function subscribeToFirestoreUsers(
   onUpdate: (users: MartUser[]) => void,
@@ -679,6 +993,7 @@ export async function replaceAllItemsInFirestore(newItems: InventoryItem[]): Pro
     }
 
     await batchSaveItemsToFirestore(newItems);
+    await recordCatalogReset();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -697,6 +1012,20 @@ export const DEFAULT_OPNAME_SESSION: OpnameSession = {
   updatedBy: 'Sistem',
 };
 
+export async function fetchOpnameSessionFromFirestore(): Promise<OpnameSession> {
+  const path = 'settings';
+  const docRef = doc(db, path, 'current_session');
+  try {
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      return docSnap.data() as OpnameSession;
+    }
+    return DEFAULT_OPNAME_SESSION;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export function subscribeToOpnameSession(
   callback: (session: OpnameSession) => void,
   onError?: (err: Error) => void
@@ -709,10 +1038,6 @@ export function subscribeToOpnameSession(
       if (docSnap.exists()) {
         callback(docSnap.data() as OpnameSession);
       } else {
-        // Seed default session if not exists
-        setDoc(docRef, sanitizeForFirestore(DEFAULT_OPNAME_SESSION)).catch((err) => {
-          console.error('Failed to seed default opname session:', err);
-        });
         callback(DEFAULT_OPNAME_SESSION);
       }
     },
@@ -758,6 +1083,34 @@ export const DEFAULT_FINANCE_RECORD: FinanceRecord = {
   updatedAt: new Date().toISOString(),
 };
 
+export async function fetchFinanceRecordFromFirestore(): Promise<FinanceRecord> {
+  const path = 'finance';
+  const docRef = doc(db, path, 'current');
+  try {
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      const data = docSnap.data() as FinanceRecord;
+      return {
+        ...DEFAULT_FINANCE_RECORD,
+        ...data,
+        kas: {
+          ...DEFAULT_FINANCE_RECORD.kas,
+          ...(data.kas || {}),
+        },
+        piutangList: Array.isArray(data.piutangList) ? data.piutangList : [],
+        hutangMitraList: Array.isArray(data.hutangMitraList) ? data.hutangMitraList : [],
+        saldoSantriList: Array.isArray(data.saldoSantriList) ? data.saldoSantriList : [],
+        pengeluaranOperasionalList: Array.isArray(data.pengeluaranOperasionalList)
+          ? data.pengeluaranOperasionalList
+          : [],
+      };
+    }
+    return DEFAULT_FINANCE_RECORD;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export function subscribeToFinanceRecord(
   callback: (finance: FinanceRecord) => void,
   onError?: (err: Error) => void
@@ -783,10 +1136,6 @@ export function subscribeToFinanceRecord(
           pengeluaranOperasionalList: Array.isArray(data.pengeluaranOperasionalList) ? data.pengeluaranOperasionalList : [],
         });
       } else {
-        // Seed initial default record if empty
-        setDoc(docRef, sanitizeForFirestore(DEFAULT_FINANCE_RECORD)).catch((err) => {
-          console.error('Failed to seed default finance record:', err);
-        });
         callback(DEFAULT_FINANCE_RECORD);
       }
     },
