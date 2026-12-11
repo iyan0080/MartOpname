@@ -1254,6 +1254,9 @@ export default function App() {
         const nextUpdated = itemsRef.current.map((i) => (i.id === updatedItem.id ? updatedItem : i));
         itemsRef.current = nextUpdated;
         setItems(nextUpdated);
+        if (qtyChanged) {
+          setSearchQuery('');
+        }
 
         const log: ScanAuditLog = {
           id: `log-${Date.now()}`,
@@ -1569,6 +1572,7 @@ export default function App() {
       const nextItems = latestItems.map((i) => (i.id === itemId ? updatedItem : i));
       itemsRef.current = nextItems;
       setItems(nextItems);
+      setSearchQuery('');
       if (soundEnabled) playScanSuccessSound();
 
       // Queue Firestore atomic transaction + audit log in background so input UI stays instant & calm

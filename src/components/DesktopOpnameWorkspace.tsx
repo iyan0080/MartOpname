@@ -241,8 +241,13 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
 
   const handleSaveAndNext = async () => {
     if (!activeItem || isSavingActive) return;
+    const wasSearching = Boolean(searchQuery.trim());
     const ok = await saveCurrentActiveOnly();
     if (ok) {
+      if (wasSearching) {
+        onSelectCountingItem(null);
+        return;
+      }
       const pool = filteredItems.length > 0 ? filteredItems : items;
       const currentIdx = pool.findIndex((i) => i.id === activeItem.id);
       if (pool.length > 1) {
