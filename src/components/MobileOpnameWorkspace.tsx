@@ -180,11 +180,11 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   const [showAllTriage, setShowAllTriage] = useState(false);
 
   // Active counting calculator state (Jml Box, Isi/Box, Jml RTG/Pack, Isi/RTG·Pack, Ecer Lepas)
-  const [jmlBox, setJmlBox] = useState<number>(0);
+  const [jmlBox, setJmlBox] = useState<number | ''>(0);
   const [isiPerBox, setIsiPerBox] = useState<number | ''>(24);
-  const [jmlPack, setJmlPack] = useState<number>(0);
+  const [jmlPack, setJmlPack] = useState<number | ''>(0);
   const [isiPerPack, setIsiPerPack] = useState<number | ''>(10);
-  const [ecerLepas, setEcerLepas] = useState<number>(0);
+  const [ecerLepas, setEcerLepas] = useState<number | ''>(0);
   const [isSavingActive, setIsSavingActive] = useState(false);
   const [hasEditedCalc, setHasEditedCalc] = useState(false);
   const [calcOp, setCalcOp] = useState<'add' | 'subtract'>('add');
@@ -275,17 +275,17 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
   const selisihModal = stats?.selisihModal ?? 0;
 
   // Live formula calculation
-  const safeBox = Math.max(0, jmlBox);
+  const safeBox = typeof jmlBox === 'number' ? Math.max(0, jmlBox) : 0;
   const safeIsi =
     typeof isiPerBox === 'number' && isiPerBox >= 1
       ? Math.round(isiPerBox)
       : getDefaultIsiPerBox(activeItem);
-  const safePack = Math.max(0, jmlPack);
+  const safePack = typeof jmlPack === 'number' ? Math.max(0, jmlPack) : 0;
   const safeIsiPack =
     typeof isiPerPack === 'number' && isiPerPack >= 1
       ? Math.round(isiPerPack)
       : getDefaultIsiPerPack(activeItem);
-  const safeEcer = Math.max(0, ecerLepas);
+  const safeEcer = typeof ecerLepas === 'number' ? Math.max(0, ecerLepas) : 0;
   const totalCalculated = safeBox * safeIsi + safePack * safeIsiPack + safeEcer;
   const isSubtractMode = isAdditiveStock && calcOp === 'subtract';
   const projectedFinalTotal = isAdditiveStock
@@ -944,8 +944,8 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Ergonomic Box, RTG/Pack & Loose Eceran Calculation Grid */}
-            <div className="space-y-2 select-none">
+            {/* Direct Numeric Box, RTG/Pack & Loose Eceran Calculation Grid */}
+            <div className="space-y-2">
               {/* Row 1: Box / Karton */}
               <div className="grid grid-cols-2 gap-2">
                 {/* Jml Box */}
@@ -956,40 +956,27 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     </span>
                     <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Dus/Karton</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 bg-white dark:bg-slate-900 rounded-md p-1 shadow-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox((v) => Math.max(0, v - 1));
-                      }}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
-                      aria-label="Kurangi jumlah box"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="0"
-                      value={jmlBox}
-                      onChange={(e) => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox(Math.max(0, parseInt(e.target.value, 10) || 0));
-                      }}
-                      className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox((v) => v + 1);
-                      }}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
-                      aria-label="Tambah jumlah box"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={jmlBox}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      setHasEditedCalcSync(true);
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setJmlBox('');
+                        return;
+                      }
+                      setJmlBox(Math.max(0, parseInt(raw, 10) || 0));
+                    }}
+                    onBlur={() => {
+                      if (jmlBox === '') setJmlBox(0);
+                    }}
+                    className="w-full py-2 px-3 text-center bg-white dark:bg-slate-900 rounded-md shadow-xs font-mono font-extrabold text-base text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
 
                 {/* Isi/Box */}
@@ -1002,46 +989,30 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                       {activeItem.isiPerDus && activeItem.isiPerDus > 0 ? 'Pcs/Dus ✓' : 'Pcs/Dus'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 bg-white dark:bg-slate-900 rounded-md p-1 shadow-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleIsiPerBoxChange(Math.max(1, safeIsi - 1))}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
-                      aria-label="Kurangi isi per box"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      value={isiPerBox}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') {
-                          setIsiPerBox('');
-                          return;
-                        }
-                        const parsed = parseInt(raw, 10);
-                        if (!isNaN(parsed)) {
-                          handleIsiPerBoxChange(Math.max(1, parsed));
-                        }
-                      }}
-                      onBlur={() => {
-                        if (isiPerBox === '' || isiPerBox < 1) {
-                          setIsiPerBox(getDefaultIsiPerBox(activeItem));
-                        }
-                      }}
-                      className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleIsiPerBoxChange(safeIsi + 1)}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
-                      aria-label="Tambah isi per box"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    value={isiPerBox}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setIsiPerBox('');
+                        return;
+                      }
+                      const parsed = parseInt(raw, 10);
+                      if (!isNaN(parsed)) {
+                        handleIsiPerBoxChange(Math.max(1, parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      if (isiPerBox === '' || isiPerBox < 1) {
+                        setIsiPerBox(getDefaultIsiPerBox(activeItem));
+                      }
+                    }}
+                    className="w-full py-2 px-3 text-center bg-white dark:bg-slate-900 rounded-md shadow-xs font-mono font-extrabold text-base text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
               </div>
 
@@ -1055,40 +1026,27 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                     </span>
                     <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Renteng / Pack</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 bg-white dark:bg-slate-900 rounded-md p-1 shadow-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlPack((v) => Math.max(0, v - 1));
-                      }}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
-                      aria-label="Kurangi jumlah renteng atau pack"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="0"
-                      value={jmlPack}
-                      onChange={(e) => {
-                        setHasEditedCalcSync(true);
-                        setJmlPack(Math.max(0, parseInt(e.target.value, 10) || 0));
-                      }}
-                      className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlPack((v) => v + 1);
-                      }}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
-                      aria-label="Tambah jumlah renteng atau pack"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={jmlPack}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      setHasEditedCalcSync(true);
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setJmlPack('');
+                        return;
+                      }
+                      setJmlPack(Math.max(0, parseInt(raw, 10) || 0));
+                    }}
+                    onBlur={() => {
+                      if (jmlPack === '') setJmlPack(0);
+                    }}
+                    className="w-full py-2 px-3 text-center bg-white dark:bg-slate-900 rounded-md shadow-xs font-mono font-extrabold text-base text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
 
                 {/* Isi/RTG·Pack */}
@@ -1101,47 +1059,31 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                       {activeItem.isiPerPack && activeItem.isiPerPack > 0 ? 'Pcs/RTG·Pack ✓' : 'Pcs/RTG·Pack'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 bg-white dark:bg-slate-900 rounded-md p-1 shadow-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleIsiPerPackChange(Math.max(1, safeIsiPack - 1))}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
-                      aria-label="Kurangi isi per RTG atau pack"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      value={isiPerPack}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') {
-                          isiPackTouchedRef.current = true;
-                          setIsiPerPack('');
-                          return;
-                        }
-                        const parsed = parseInt(raw, 10);
-                        if (!isNaN(parsed)) {
-                          handleIsiPerPackChange(Math.max(1, parsed));
-                        }
-                      }}
-                      onBlur={() => {
-                        if (isiPerPack === '' || isiPerPack < 1) {
-                          setIsiPerPack(getDefaultIsiPerPack(activeItem));
-                        }
-                      }}
-                      className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleIsiPerPackChange(safeIsiPack + 1)}
-                      className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
-                      aria-label="Tambah isi per RTG atau pack"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    value={isiPerPack}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        isiPackTouchedRef.current = true;
+                        setIsiPerPack('');
+                        return;
+                      }
+                      const parsed = parseInt(raw, 10);
+                      if (!isNaN(parsed)) {
+                        handleIsiPerPackChange(Math.max(1, parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      if (isiPerPack === '' || isiPerPack < 1) {
+                        setIsiPerPack(getDefaultIsiPerPack(activeItem));
+                      }
+                    }}
+                    className="w-full py-2 px-3 text-center bg-white dark:bg-slate-900 rounded-md shadow-xs font-mono font-extrabold text-base text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
               </div>
 
@@ -1153,40 +1095,27 @@ export const MobileOpnameWorkspace: React.FC<MobileOpnameWorkspaceProps> = ({
                   </span>
                   <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Pcs Display</span>
                 </div>
-                <div className="flex items-center justify-between gap-1 bg-white dark:bg-slate-900 rounded-md p-1 shadow-xs w-40 sm:w-48 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHasEditedCalcSync(true);
-                      setEcerLepas((v) => Math.max(0, v - 1));
-                    }}
-                    className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#131b2e] dark:text-white active:scale-90 transition-transform shrink-0"
-                    aria-label="Kurangi eceran"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="number"
-                    min="0"
-                    value={ecerLepas}
-                    onChange={(e) => {
-                      setHasEditedCalcSync(true);
-                      setEcerLepas(Math.max(0, parseInt(e.target.value, 10) || 0));
-                    }}
-                    className="w-full min-w-0 text-center bg-transparent font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHasEditedCalcSync(true);
-                      setEcerLepas((v) => v + 1);
-                    }}
-                    className="w-8 h-9 rounded bg-[#eaedff] dark:bg-slate-800 hover:bg-[#dae2fd] dark:hover:bg-slate-700 flex items-center justify-center text-[#004ac6] dark:text-blue-400 active:scale-90 transition-transform shrink-0"
-                    aria-label="Tambah eceran"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={ecerLepas}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    setHasEditedCalcSync(true);
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setEcerLepas('');
+                      return;
+                    }
+                    setEcerLepas(Math.max(0, parseInt(raw, 10) || 0));
+                  }}
+                  onBlur={() => {
+                    if (ecerLepas === '') setEcerLepas(0);
+                  }}
+                  className="w-32 sm:w-40 py-2 px-3 text-center bg-white dark:bg-slate-900 rounded-md shadow-xs font-mono font-extrabold text-base text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums shrink-0"
+                />
               </div>
             </div>
 

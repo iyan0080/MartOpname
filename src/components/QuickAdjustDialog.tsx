@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Plus, Minus, Check, Calculator, Package } from 'lucide-react';
+import { X, Check, Calculator, Package } from 'lucide-react';
 import { InventoryItem } from '../types/inventory.ts';
 import { formatRupiah } from '../utils/excelUtils.ts';
 import { QuantityCalculatorModal } from './QuantityCalculatorModal.tsx';
@@ -26,7 +26,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   activeUser,
   onSaveAdjust,
 }) => {
-  const [qty, setQty] = useState<number>(0);
+  const [qty, setQty] = useState<number | ''>(0);
   const [adjustMode, setAdjustMode] = useState<'add' | 'subtract' | 'set'>('add');
   const [notes, setNotes] = useState('');
   const [isiPerDus, setIsiPerDus] = useState<number | undefined>(undefined);
@@ -65,12 +65,13 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
 
   if (!isOpen || !item) return null;
 
+  const safeQty = typeof qty === 'number' ? Math.max(0, qty) : 0;
   const currentSysQty = item.quantitySystem || 0;
   const finalQty = isAdditiveActive
-    ? (item.quantity || 0) + qty
+    ? (item.quantity || 0) + safeQty
     : isSubtractActive
-    ? Math.max(0, (item.quantity || 0) - qty)
-    : qty;
+    ? Math.max(0, (item.quantity || 0) - safeQty)
+    : safeQty;
   const selisih = finalQty - currentSysQty;
   const modalPerUnit = item.hargaModal || 0;
   const totalModalBarang = finalQty * modalPerUnit;
@@ -79,7 +80,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
   const handleApply = async () => {
     setIsSubmitting(true);
     const modeToSend: 'add' | 'set' = hasExistingStock && adjustMode === 'set' ? 'set' : 'add';
-    const qtyToSend = isSubtractActive ? -qty : qty;
+    const qtyToSend = isSubtractActive ? -safeQty : safeQty;
     const success = await onSaveAdjust(
       item.id,
       qtyToSend,
@@ -92,10 +93,6 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
     if (success) {
       onClose();
     }
-  };
-
-  const handleIncrement = (amount: number) => {
-    setQty((prev) => Math.max(0, prev + amount));
   };
 
   return (
@@ -245,49 +242,32 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleIncrement(-1)}
-                  className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold flex items-center justify-center transition-colors"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-
+              <div className="flex items-center justify-center">
                 <input
                   ref={qtyInputRef}
                   type="number"
+                  inputMode="numeric"
                   min="0"
                   value={qty}
-                  onChange={(e) => setQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-24 text-center py-2 px-3 text-xl font-mono font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500"
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setQty('');
+                      return;
+                    }
+                    setQty(Math.max(0, parseInt(raw, 10) || 0));
+                  }}
+                  onBlur={() => {
+                    if (qty === '') setQty(0);
+                  }}
+                  className="w-36 text-center py-2.5 px-3 text-xl font-mono font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500"
                 />
-
-                <button
-                  type="button"
-                  onClick={() => handleIncrement(1)}
-                  className="w-10 h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
               </div>
 
-              {/* Quick Increments */}
+              {/* Quick Reset / Match Helper */}
               <div className="flex items-center justify-center gap-2 mt-3 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => handleIncrement(5)}
-                  className="px-2.5 py-1 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-mono"
-                >
-                  +5
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleIncrement(10)}
-                  className="px-2.5 py-1 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-md font-mono"
-                >
-                  +10
-                </button>
                 {isAdditiveActive || isSubtractActive ? (
                   <button
                     type="button"
@@ -403,9 +383,9 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                 {isSubmitting
                   ? 'Menyimpan...'
                   : isSubtractActive
-                  ? `Kurangi & Simpan (-${qty} → ${finalQty} pcs)`
+                  ? `Kurangi & Simpan (-${safeQty} → ${finalQty} pcs)`
                   : isAdditiveActive
-                  ? `Tambah & Simpan (+${qty} → ${finalQty} pcs)`
+                  ? `Tambah & Simpan (+${safeQty} → ${finalQty} pcs)`
                   : 'Simpan Stok'}
               </button>
             </div>
@@ -421,7 +401,7 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
         disableAdditiveInit={true}
         targetItem={{
           ...item,
-          quantity: qty,
+          quantity: safeQty,
           ...(isiPerDus && isiPerDus > 0 ? { isiPerDus } : {}),
           ...(isiPerPack && isiPerPack > 0 ? { isiPerPack } : {}),
         }}

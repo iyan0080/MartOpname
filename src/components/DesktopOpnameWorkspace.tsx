@@ -135,9 +135,9 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     return items[0];
   }, [items, filteredItems, activeCountingItemId]);
 
-  const [jmlBox, setJmlBox] = useState<number>(0);
-  const [isiPerBox, setIsiPerBox] = useState<number>(24);
-  const [ecerLepas, setEcerLepas] = useState<number>(0);
+  const [jmlBox, setJmlBox] = useState<number | ''>(0);
+  const [isiPerBox, setIsiPerBox] = useState<number | ''>(24);
+  const [ecerLepas, setEcerLepas] = useState<number | ''>(0);
   const [isSavingActive, setIsSavingActive] = useState(false);
   const [hasEditedCalc, setHasEditedCalc] = useState(false);
   const hasEditedCalcRef = useRef(false);
@@ -196,9 +196,12 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
     }
   }, [activeItem?.id, activeItem?.updatedAt]);
 
-  const safeBox = Math.max(0, jmlBox);
-  const safeIsi = Math.max(1, isiPerBox);
-  const safeEcer = Math.max(0, ecerLepas);
+  const safeBox = typeof jmlBox === 'number' ? Math.max(0, jmlBox) : 0;
+  const safeIsi =
+    typeof isiPerBox === 'number' && isiPerBox >= 1
+      ? Math.round(isiPerBox)
+      : getDefaultIsiPerBox(activeItem);
+  const safeEcer = typeof ecerLepas === 'number' ? Math.max(0, ecerLepas) : 0;
   const totalCalculated = safeBox * safeIsi + safeEcer;
   const isSubtractMode = isAdditiveStock && calcOp === 'subtract';
   const projectedFinalTotal = isAdditiveStock
@@ -548,7 +551,7 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
 
           {activeItem ? (
             <>
-              {/* 3 Ergonomic Stepper Columns (No preset kemasan chips) */}
+              {/* 3 Direct Numeric Columns */}
               <div className="grid grid-cols-3 gap-2">
                 {/* 1. Dus / Karton */}
                 <div className="bg-[#f2f3ff] dark:bg-slate-800/80 p-2 rounded-xl flex flex-col gap-1.5">
@@ -558,40 +561,27 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     </span>
                     <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Box Utuh</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox((v) => Math.max(0, v - 1));
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Kurangi jumlah dus"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="0"
-                      value={jmlBox}
-                      onChange={(e) => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox(Math.max(0, parseInt(e.target.value, 10) || 0));
-                      }}
-                      className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setJmlBox((v) => v + 1);
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Tambah jumlah dus"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={jmlBox}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      setHasEditedCalcSync(true);
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setJmlBox('');
+                        return;
+                      }
+                      setJmlBox(Math.max(0, parseInt(raw, 10) || 0));
+                    }}
+                    onBlur={() => {
+                      if (jmlBox === '') setJmlBox(0);
+                    }}
+                    className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 px-2.5 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
 
                 {/* 2. Isi per Box */}
@@ -602,40 +592,32 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     </span>
                     <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Pcs per Dus</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setIsiPerBox((v) => Math.max(1, v - 1));
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Kurangi isi per box"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      value={isiPerBox}
-                      onChange={(e) => {
-                        setHasEditedCalcSync(true);
-                        setIsiPerBox(Math.max(1, parseInt(e.target.value, 10) || 1));
-                      }}
-                      className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setIsiPerBox((v) => v + 1);
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Tambah isi per box"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    value={isiPerBox}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      setHasEditedCalcSync(true);
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setIsiPerBox('');
+                        return;
+                      }
+                      setIsiPerBox(Math.max(1, parseInt(raw, 10) || 1));
+                    }}
+                    onBlur={() => {
+                      if (isiPerBox === '' || isiPerBox < 1) {
+                        setIsiPerBox(
+                          activeItem.isiPerDus && activeItem.isiPerDus > 0
+                            ? Math.max(1, Math.round(activeItem.isiPerDus))
+                            : getDefaultIsiPerBox(activeItem)
+                        );
+                      }
+                    }}
+                    className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 px-2.5 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
 
                 {/* 3. Ecer Lepas */}
@@ -646,40 +628,27 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                     </span>
                     <span className="text-[10px] text-[#737686] dark:text-slate-400 block">Pcs Display</span>
                   </div>
-                  <div className="flex items-center justify-between gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setEcerLepas((v) => Math.max(0, v - 1));
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#131b2e] dark:text-white rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Kurangi eceran"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min="0"
-                      value={ecerLepas}
-                      onChange={(e) => {
-                        setHasEditedCalcSync(true);
-                        setEcerLepas(Math.max(0, parseInt(e.target.value, 10) || 0));
-                      }}
-                      className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHasEditedCalcSync(true);
-                        setEcerLepas((v) => v + 1);
-                      }}
-                      className="w-8 h-10 bg-[#dae2fd] dark:bg-slate-700 hover:bg-[#d2d9f4] dark:hover:bg-slate-600 active:scale-90 text-[#004ac6] dark:text-blue-400 rounded-lg flex items-center justify-center transition-transform shrink-0"
-                      aria-label="Tambah eceran"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={ecerLepas}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      setHasEditedCalcSync(true);
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setEcerLepas('');
+                        return;
+                      }
+                      setEcerLepas(Math.max(0, parseInt(raw, 10) || 0));
+                    }}
+                    onBlur={() => {
+                      if (ecerLepas === '') setEcerLepas(0);
+                    }}
+                    className="w-full min-w-0 text-center bg-white dark:bg-slate-900 py-2 px-2.5 rounded-lg font-mono font-extrabold text-sm text-[#131b2e] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#004ac6] tabular-nums"
+                  />
                 </div>
               </div>
 
