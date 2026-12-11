@@ -165,8 +165,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     : typeof quantity === 'number'
     ? quantity
     : 0;
-  const numModal = typeof hargaModal === 'number' ? hargaModal : 0;
-  const numJual = typeof hargaJual === 'number' ? hargaJual : 0;
+  const numModal = typeof hargaModal === 'number' && Number.isFinite(hargaModal) ? hargaModal : 0;
+  const numJual = typeof hargaJual === 'number' && Number.isFinite(hargaJual) ? hargaJual : 0;
   const numSysQty = typeof quantitySystem === 'number' ? quantitySystem : 0;
   const numMinStok = typeof stokMinimum === 'number' ? stokMinimum : 0;
   const totalModalItem = numQty * numModal;
@@ -452,17 +452,31 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Modal per Unit (Rp) <span className="text-red-500">*</span>
+                  Harga Modal per Unit (Rp)
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  step="100"
+                  step="any"
                   value={hargaModal}
-                  onChange={(e) => setHargaModal(e.target.value === '' ? '' : Number(e.target.value))}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setHargaModal('');
+                      return;
+                    }
+                    const parsed = Number(raw);
+                    if (!Number.isNaN(parsed)) {
+                      setHargaModal(Math.max(0, parsed));
+                    }
+                  }}
+                  onBlur={() => {
+                    if (hargaModal === '') setHargaModal(0);
+                  }}
                   placeholder="0"
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500 font-mono"
-                  required
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">{formatRupiah(numModal)}</p>
               </div>
@@ -473,10 +487,25 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  step="100"
+                  step="any"
                   value={hargaJual}
-                  onChange={(e) => setHargaJual(e.target.value === '' ? '' : Number(e.target.value))}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setHargaJual('');
+                      return;
+                    }
+                    const parsed = Number(raw);
+                    if (!Number.isNaN(parsed)) {
+                      setHargaJual(Math.max(0, parsed));
+                    }
+                  }}
+                  onBlur={() => {
+                    if (hargaJual === '') setHargaJual(0);
+                  }}
                   placeholder="0"
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500 font-mono"
                 />
