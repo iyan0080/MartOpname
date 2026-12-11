@@ -247,10 +247,18 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
                   ref={qtyInputRef}
                   type="number"
                   inputMode="numeric"
+                  enterKeyHint="done"
                   min="0"
                   value={qty}
                   placeholder="0"
                   onFocus={(e) => e.currentTarget.select()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !isSubmitting) {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      handleApply();
+                    }
+                  }}
                   onChange={(e) => {
                     const raw = e.target.value;
                     if (raw === '') {
@@ -351,7 +359,15 @@ export const QuickAdjustDialog: React.FC<QuickAdjustDialogProps> = ({
               </label>
               <input
                 type="text"
+                enterKeyHint="done"
                 value={notes}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isSubmitting) {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    handleApply();
+                  }
+                }}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Contoh: Rak Depan B2, Exp 2027, Stok aman"
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-blue-500"

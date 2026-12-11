@@ -564,10 +564,18 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   <input
                     type="number"
                     inputMode="numeric"
+                    enterKeyHint="done"
                     min="0"
                     value={jmlBox}
                     placeholder="0"
                     onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isSavingActive) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleSaveAndNext();
+                      }
+                    }}
                     onChange={(e) => {
                       setHasEditedCalcSync(true);
                       const raw = e.target.value;
@@ -595,9 +603,17 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   <input
                     type="number"
                     inputMode="numeric"
+                    enterKeyHint="done"
                     min="1"
                     value={isiPerBox}
                     onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isSavingActive) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleSaveAndNext();
+                      }
+                    }}
                     onChange={(e) => {
                       setHasEditedCalcSync(true);
                       const raw = e.target.value;
@@ -631,10 +647,18 @@ export const DesktopOpnameWorkspace: React.FC<DesktopOpnameWorkspaceProps> = ({
                   <input
                     type="number"
                     inputMode="numeric"
+                    enterKeyHint="done"
                     min="0"
                     value={ecerLepas}
                     placeholder="0"
                     onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isSavingActive) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleSaveAndNext();
+                      }
+                    }}
                     onChange={(e) => {
                       setHasEditedCalcSync(true);
                       const raw = e.target.value;

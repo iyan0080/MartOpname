@@ -987,8 +987,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    enterKeyHint="done"
                     min="0"
                     value={gridFacing}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isApplying) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleApply();
+                      }
+                    }}
                     onChange={(e) => setGridFacing(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
                     className="w-full px-3 py-2 text-center text-sm font-mono font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -1000,8 +1009,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    enterKeyHint="done"
                     min="0"
                     value={gridDepth}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isApplying) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleApply();
+                      }
+                    }}
                     onChange={(e) => setGridDepth(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
                     className="w-full px-3 py-2 text-center text-sm font-mono font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -1013,8 +1031,17 @@ export const QuantityCalculatorModal: React.FC<QuantityCalculatorModalProps> = (
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    enterKeyHint="done"
                     min="0"
                     value={gridExtra}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isApplying) {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                        handleApply();
+                      }
+                    }}
                     onChange={(e) => setGridExtra(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
                     className="w-full px-3 py-2 text-center text-sm font-mono font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500"
                   />

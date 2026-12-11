@@ -1716,8 +1716,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
                       min="0"
                       value={dusCount}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isSavingQty) {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          handleSaveCalculatedQuantity();
+                        }
+                      }}
                       onChange={(e) => {
                         setHasEditedCalcSync(true);
                         setManualCalcQty('');
@@ -1737,8 +1746,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
                       min="1"
                       value={isiPerDus}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isSavingQty) {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          handleSaveCalculatedQuantity();
+                        }
+                      }}
                       onChange={(e) => {
                         setHasEditedCalcSync(true);
                         setManualCalcQty('');
@@ -1758,8 +1776,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
                       min="0"
                       value={packCount}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isSavingQty) {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          handleSaveCalculatedQuantity();
+                        }
+                      }}
                       onChange={(e) => {
                         setHasEditedCalcSync(true);
                         setManualCalcQty('');
@@ -1779,8 +1806,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
                       min="1"
                       value={isiPerPack}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isSavingQty) {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          handleSaveCalculatedQuantity();
+                        }
+                      }}
                       onChange={(e) => {
                         setHasEditedCalcSync(true);
                         setManualCalcQty('');
@@ -1797,8 +1833,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
                       min="0"
                       value={pcsExtra}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isSavingQty) {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                          handleSaveCalculatedQuantity();
+                        }
+                      }}
                       onChange={(e) => {
                         setHasEditedCalcSync(true);
                         setManualCalcQty('');
